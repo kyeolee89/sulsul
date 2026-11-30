@@ -1,0 +1,10 @@
+// 술술 사전 동기화 Worker. 배포와 쓰는 법은 sync/README.md
+// 계정 정보는 적지 않는다. wrangler 에 로그인한 계정으로 배포된다.
+{
+  "name": "sulsul-dictionary",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-20",
+  "r2_buckets": [
+    { "binding": "STORE", "bucket_name": "sulsul-dictionary" }
+  ]
+}
