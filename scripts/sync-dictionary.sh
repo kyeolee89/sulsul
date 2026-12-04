@@ -1,20 +1,23 @@
 #!/bin/bash
-# 술술 개인 사전을 여러 Mac에서 같이 쓰도록 Cloudflare Worker(sync/worker)와 주고받는다.
+# 술술 개인 사전과 다듬기 지시(스타일 지시)를 여러 기기에서 같이 쓰도록 Cloudflare Worker(sync/worker)와 주고받는다.
 #
 #   scripts/sync-dictionary.sh setup           Worker 주소·키·시크릿을 키체인에 저장한다 (Mac마다 처음 한 번)
-#   scripts/sync-dictionary.sh pull [--force]  서버 사전을 받아 이 Mac 사전을 바꾼다 (전 사전은 dictionary.backup.csv)
-#   scripts/sync-dictionary.sh push [--force]  이 Mac 사전을 서버에 올린다 (서버는 바로 전 판을 남긴다)
-#   scripts/sync-dictionary.sh diff            서버 사전과 이 Mac 사전의 차이를 본다
+#   scripts/sync-dictionary.sh pull [--force]  서버 것을 받아 이 Mac 사전·다듬기 지시를 바꾼다 (전 사전은 dictionary.backup.csv)
+#   scripts/sync-dictionary.sh push [--force]  이 Mac 사전·다듬기 지시를 서버에 올린다 (서버는 바로 전 판을 남긴다)
+#   scripts/sync-dictionary.sh diff            서버와 이 Mac의 차이를 본다
 #   scripts/sync-dictionary.sh url             키·시크릿이 든 받기 전용 주소를 출력한다 (| pbcopy 로 복사)
 #
-# 마지막으로 주고받은 판을 기억해 두고, 그 뒤 반대쪽이 바뀌었으면 덮어쓰지 않고 멈춘다.
+# 사전과 다듬기 지시마다 마지막으로 주고받은 판을 기억해 두고, 그 뒤 반대쪽이 바뀌었으면 덮어쓰지 않고 멈춘다.
 # 그럴 때는 diff 로 보고 남길 쪽을 정한 뒤 --force 를 붙인다.
+# 다듬기 지시는 술술 앱 설정(defaults의 styleInstructions)에 있다. 앱은 다듬을 때마다 다시 읽는다.
 set -euo pipefail
 
 SERVICE="${SULSUL_SYNC_SERVICE:-sulsul-dictionary-sync}"   # 키체인 항목 이름. 시험할 때만 바꾼다
 DIR="${SULSUL_SUPPORT_DIR:-$HOME/Library/Application Support/Sulsul}"
+DOMAIN="${SULSUL_DEFAULTS_DOMAIN:-dev.sulsul.Sulsul}"       # 술술 앱 설정. 시험할 때만 바꾼다
 DICT="$DIR/dictionary.csv"
 STATE="$DIR/dictionary.sync"   # 1줄: 마지막으로 주고받은 서버 판, 2줄: 그때 이 Mac 사전의 해시
+STYLE_STATE="$DIR/style.sync"  # 다듬기 지시. 같은 형식
 TMP="$(mktemp -d -t sulsul-sync)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -22,8 +25,19 @@ die() { printf '✖ %s\n' "$*" >&2; exit 1; }
 keychain() { security find-generic-password -s "$SERVICE" -a "$1" -w 2>/dev/null; }
 hash_of() { if [ -f "$1" ]; then shasum -a 256 "$1" | cut -d' ' -f1; else echo none; fi; }
 entries() { echo $(( $(grep -c . "$1") - 1 )); }
-saved() { if [ -f "$STATE" ]; then sed -n "${1}p" "$STATE"; fi; }
+lines() { grep -c . "$1" || true; }
+saved() { if [ -f "$2" ]; then sed -n "${1}p" "$2"; fi; }
 remember() { printf '%s\n%s\n' "$1" "$(hash_of "$DICT")" > "$STATE"; }
+
+# 이 Mac의 다듬기 지시를 $TMP/style.local 로 꺼낸다. 앱에서 한 번도 바꾸지 않았으면(기본값) 파일을 만들지 않는다.
+local_style() {
+  rm -f "$TMP/style.local"
+  local text
+  if text="$(defaults read "$DOMAIN" styleInstructions 2>/dev/null)" && [ -n "$text" ]; then
+    printf '%s' "$text" > "$TMP/style.local"
+  fi
+}
+remember_style() { local_style; printf '%s\n%s\n' "$1" "$(hash_of "$TMP/style.local")" > "$STYLE_STATE"; }
 
 setup() {
   local url="${SULSUL_SYNC_URL:-}" key="${SULSUL_SYNC_KEY:-}" secret="${SULSUL_SYNC_SECRET:-}"
@@ -35,8 +49,8 @@ setup() {
   security add-generic-password -U -s "$SERVICE" -a url -w "${url%/}"
   security add-generic-password -U -s "$SERVICE" -a key -w "$key"
   security add-generic-password -U -s "$SERVICE" -a secret -w "$secret"
-  rm -f "$STATE"
-  echo "키체인($SERVICE)에 저장했습니다. 이어서 pull 로 서버 사전을 받거나, 처음이면 push 로 올립니다."
+  rm -f "$STATE" "$STYLE_STATE"
+  echo "키체인($SERVICE)에 저장했습니다. 이어서 pull 로 서버 것을 받거나, 처음이면 push 로 올립니다."
 }
 
 load() {
@@ -44,13 +58,13 @@ load() {
     || die "동기화 설정이 없습니다. 먼저 $0 setup"
 }
 
-# call <GET|PUT> [curl 옵션...] — 본문은 $TMP/body, 머리글은 $TMP/head 에 두고 HTTP 상태를 출력한다.
+# call <GET|PUT> <경로> [curl 옵션...] — 본문은 $TMP/body, 머리글은 $TMP/head 에 두고 HTTP 상태를 출력한다.
 # 키·시크릿은 명령줄 인자로 넘기지 않는다(다른 프로세스가 ps 로 볼 수 있다).
 call() {
-  local method="$1"; shift
+  local method="$1" path="$2"; shift 2
   curl -sS --max-time 20 -X "$method" -o "$TMP/body" -D "$TMP/head" -w '%{http_code}' \
     -H @<(printf 'X-Sulsul-Key: %s\nX-Sulsul-Secret: %s\n' "$KEY" "$SECRET") \
-    "$@" "$URL/dictionary.csv" || die "서버에 연결하지 못했습니다: $URL"
+    "$@" "$URL/$path" || die "서버에 연결하지 못했습니다: $URL"
 }
 version() { grep -i '^x-sulsul-version:' "$TMP/head" | tail -1 | cut -d: -f2 | tr -d ' \r'; }
 http_fail() {
@@ -60,22 +74,31 @@ http_fail() {
 
 # 서버 사전을 $TMP/body 로 받는다. 서버에 사전이 없으면 1.
 fetch() {
-  local code; code="$(call GET)"
+  local code; code="$(call GET dictionary.csv)"
   case "$code" in
     200) head -1 "$TMP/body" | grep -q '표기' || die "받은 내용이 술술 사전 형식이 아닙니다"; return 0 ;;
     404) return 1 ;;
-    *) http_fail "받지 못했습니다" "$code" ;;
+    *) http_fail "사전을 받지 못했습니다" "$code" ;;
   esac
 }
 
-pull() {
-  load
-  fetch || die "서버에 아직 사전이 없습니다. 사전이 있는 Mac에서 먼저 push 합니다"
+# 서버 다듬기 지시를 $TMP/style.remote 로 받는다. 서버에 없으면 1.
+fetch_style() {
+  local code; code="$(call GET style.txt)"
+  case "$code" in
+    200) mv "$TMP/body" "$TMP/style.remote"; return 0 ;;
+    404) return 1 ;;
+    *) http_fail "다듬기 지시를 받지 못했습니다" "$code" ;;
+  esac
+}
+
+pull_dictionary() {
+  fetch || { echo "사전: 서버에 아직 없습니다. 사전이 있는 Mac에서 먼저 push 합니다"; return; }
   local remote; remote="$(version)"
   if [ "$(hash_of "$TMP/body")" = "$(hash_of "$DICT")" ]; then
-    remember "$remote"; echo "이미 같습니다 ($(entries "$DICT")개 항목)"; return
+    remember "$remote"; echo "사전: 이미 같습니다 ($(entries "$DICT")개 항목)"; return
   fi
-  local base; base="$(saved 2)"
+  local base; base="$(saved 2 "$STATE")"
   if [ "${1:-}" != --force ] && [ -n "$base" ] && [ "$base" != "$(hash_of "$DICT")" ]; then
     die "이 Mac 사전이 마지막 동기화 뒤에 바뀌었습니다. 올리려면 push, 버리고 서버 것을 받으려면 pull --force (차이는 diff)"
   fi
@@ -83,37 +106,84 @@ pull() {
   if [ -f "$DICT" ]; then cp "$DICT" "$DIR/dictionary.backup.csv"; fi
   cat "$TMP/body" > "$DICT"
   remember "$remote"
-  echo "받았습니다: $(entries "$DICT")개 항목 (전 사전은 dictionary.backup.csv)"
+  echo "사전: 받았습니다 $(entries "$DICT")개 항목 (전 사전은 dictionary.backup.csv)"
 }
 
-push() {
-  load
+pull_style() {
+  fetch_style || { echo "다듬기 지시: 서버에 아직 없습니다. 이 Mac에서 push 하면 올라갑니다"; return; }
+  local remote; remote="$(version)"
+  local_style
+  if [ "$(hash_of "$TMP/style.remote")" = "$(hash_of "$TMP/style.local")" ]; then
+    remember_style "$remote"; echo "다듬기 지시: 이미 같습니다 ($(lines "$TMP/style.remote")줄)"; return
+  fi
+  local base; base="$(saved 2 "$STYLE_STATE")"
+  if [ "${1:-}" != --force ] && [ -n "$base" ] && [ "$base" != "$(hash_of "$TMP/style.local")" ]; then
+    die "이 Mac 다듬기 지시가 마지막 동기화 뒤에 바뀌었습니다. 올리려면 push, 버리고 서버 것을 받으려면 pull --force (차이는 diff)"
+  fi
+  # 앱의 "이전 값" 단추로 되돌릴 수 있게 지금 것을 남긴다.
+  if [ -f "$TMP/style.local" ]; then defaults write "$DOMAIN" styleInstructionsPrevious -string "$(cat "$TMP/style.local")"; fi
+  defaults write "$DOMAIN" styleInstructions -string "$(cat "$TMP/style.remote")"
+  remember_style "$remote"
+  echo "다듬기 지시: 받았습니다 $(lines "$TMP/style.remote")줄 (전 지시는 앱의 \"이전 값\")"
+}
+
+push_dictionary() {
   [ -f "$DICT" ] || die "이 Mac에 사전이 없습니다: $DICT"
   head -1 "$DICT" | grep -q '표기' || die "사전 첫 줄이 머리글(표기,잘못 받아 적히는 말)이 아닙니다"
-  if [ "${1:-}" != --force ] && [ -n "$(saved 1)" ] && [ "$(saved 2)" = "$(hash_of "$DICT")" ]; then
-    echo "마지막 동기화 뒤로 바뀐 것이 없습니다 ($(entries "$DICT")개 항목)"; return
+  if [ "${1:-}" != --force ] && [ -n "$(saved 1 "$STATE")" ] && [ "$(saved 2 "$STATE")" = "$(hash_of "$DICT")" ]; then
+    echo "사전: 마지막 동기화 뒤로 바뀐 것이 없습니다 ($(entries "$DICT")개 항목)"; return
   fi
   local args=(-H 'Content-Type: text/csv; charset=utf-8' --data-binary @"$DICT")
-  if [ "${1:-}" != --force ]; then args+=(-H "X-Sulsul-Base-Version: $(saved 1 | grep . || echo none)"); fi
-  local code; code="$(call PUT "${args[@]}")"
+  if [ "${1:-}" != --force ]; then args+=(-H "X-Sulsul-Base-Version: $(saved 1 "$STATE" | grep . || echo none)"); fi
+  local code; code="$(call PUT dictionary.csv "${args[@]}")"
   case "$code" in
-    200) remember "$(version)"; echo "올렸습니다: $(entries "$DICT")개 항목" ;;
+    200) remember "$(version)"; echo "사전: 올렸습니다 $(entries "$DICT")개 항목" ;;
     409) die "서버 사전이 마지막 동기화 뒤에 바뀌었습니다(다른 Mac에서 올림). diff 로 보고 pull 한 뒤 다시 고치거나, 서버 것을 덮어쓰려면 push --force" ;;
-    *) http_fail "올리지 못했습니다" "$code" ;;
+    *) http_fail "사전을 올리지 못했습니다" "$code" ;;
+  esac
+}
+
+push_style() {
+  local_style
+  [ -f "$TMP/style.local" ] || { echo "다듬기 지시: 이 Mac은 기본값을 써서 올리지 않습니다 (앱 설정의 스타일 지시를 저장하면 올라갑니다)"; return; }
+  if [ "${1:-}" != --force ] && [ -n "$(saved 1 "$STYLE_STATE")" ] && [ "$(saved 2 "$STYLE_STATE")" = "$(hash_of "$TMP/style.local")" ]; then
+    echo "다듬기 지시: 마지막 동기화 뒤로 바뀐 것이 없습니다"; return
+  fi
+  local args=(-H 'Content-Type: text/plain; charset=utf-8' --data-binary @"$TMP/style.local")
+  if [ "${1:-}" != --force ]; then args+=(-H "X-Sulsul-Base-Version: $(saved 1 "$STYLE_STATE" | grep . || echo none)"); fi
+  local code; code="$(call PUT style.txt "${args[@]}")"
+  case "$code" in
+    200) remember_style "$(version)"; echo "다듬기 지시: 올렸습니다 $(lines "$TMP/style.local")줄" ;;
+    409) die "서버 다듬기 지시가 마지막 동기화 뒤에 바뀌었습니다(다른 Mac에서 올림). diff 로 보고 pull 하거나, 덮어쓰려면 push --force" ;;
+    404) die "서버가 다듬기 지시를 받지 못하는 예전 판입니다. sync/worker 에서 npx wrangler@4 deploy 로 새로 올립니다" ;;
+    *) http_fail "다듬기 지시를 올리지 못했습니다" "$code" ;;
   esac
 }
 
 show_diff() {
   load
-  fetch || die "서버에 아직 사전이 없습니다"
-  if diff -u --label 서버 --label "이 Mac" "$TMP/body" "$DICT"; then echo "같습니다"; fi
+  echo "== 사전"
+  if fetch; then
+    if diff -u --label 서버 --label "이 Mac" "$TMP/body" "$DICT"; then echo "같습니다"; fi
+  else
+    echo "서버에 아직 없습니다"
+  fi
+  echo "== 다듬기 지시"
+  local_style
+  if ! fetch_style; then
+    echo "서버에 아직 없습니다"
+  elif [ ! -f "$TMP/style.local" ]; then
+    echo "이 Mac은 기본값을 씁니다. 서버 것:"; cat "$TMP/style.remote"; echo
+  elif diff -u --label 서버 --label "이 Mac" "$TMP/style.remote" "$TMP/style.local"; then
+    echo "같습니다"
+  fi
 }
 
 case "${1:-}" in
   setup) setup ;;
-  pull) pull "${2:-}" ;;
-  push) push "${2:-}" ;;
+  pull) load; pull_dictionary "${2:-}"; pull_style "${2:-}" ;;
+  push) load; push_dictionary "${2:-}"; push_style "${2:-}" ;;
   diff) show_diff ;;
   url) load; printf '%s/dictionary.csv?key=%s&secret=%s\n' "$URL" "$KEY" "$SECRET" ;;
-  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

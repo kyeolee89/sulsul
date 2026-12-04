@@ -53,6 +53,7 @@ final class SettingsViewModel: ObservableObject {
     /// 창을 열 때마다 파일과 권한 상태를 다시 읽는다.
     func reload() {
         reloadDictionary()
+        controller.settings.reloadStyleInstructions()
         styleDraft = controller.settings.styleInstructions
         launchAtLogin = LoginItem.isEnabled
         launchAtLoginMessage = nil

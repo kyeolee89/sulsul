@@ -419,7 +419,9 @@ final class DictationController {
 
     /// claude 프로세스를 띄워 다듬을 준비를 한다. 기다리는 시간의 규칙은 `ClaudeCode`에 있다.
     private func makePolishSession(appName: String?, dictionary: UserDictionary) -> PolishSession {
-        ClaudeCode.makePolishSession(
+        // 사전처럼 다듬기 지시도 다른 기기와 동기화할 수 있어(scripts/sync-dictionary.sh) 쓸 때마다 다시 읽는다.
+        settings.reloadStyleInstructions()
+        return ClaudeCode.makePolishSession(
             model: settings.model,
             configDirectories: settings.polishLogins,
             systemPrompt: PromptBuilder.systemPrompt(PolishContext(

@@ -1,11 +1,15 @@
-# 여러 Mac에서 같은 사전 쓰기
+# 여러 기기에서 같은 사전·다듬기 지시 쓰기
 
-개인 사전을 Cloudflare Worker 하나에 올려 두고 Mac마다 받아 씁니다. 사전은 Cloudflare R2에 저장되고, **키와 시크릿이 둘 다 맞아야** 받거나 올릴 수 있습니다. 받아쓰기는 늘 이 Mac의 사전 파일을 읽으므로, 서버는 `pull`·`push` 할 때만 쓰입니다. 쓰는 양이 적어 Cloudflare 무료 범위 안에서 돌아갑니다.
+개인 사전과 다듬기 지시(설정의 "스타일 지시")를 Cloudflare Worker 하나에 올려 두고 Mac·iPhone·Android에서 받아 씁니다. Cloudflare R2에 `dictionary.csv`와 `style.txt`로 저장되고, **키와 시크릿이 둘 다 맞아야** 받거나 올릴 수 있습니다. 받아쓰기는 늘 그 기기의 사전과 설정을 읽으므로, 서버는 주고받을 때만 쓰입니다. 쓰는 양이 적어 Cloudflare 무료 범위 안에서 돌아갑니다.
+
+- **Mac**: `scripts/sync-dictionary.sh`로 사전과 다듬기 지시를 함께 올리고(`push`) 받습니다(`pull`). 받은 다듬기 지시는 술술이 다음에 다듬을 때부터 씁니다(앱을 다시 띄우지 않아도 됩니다).
+- **iPhone·Android**: 앱의 설정 > **사전·다듬기 동기화**에 받기 전용 주소(아래 "주소 하나로 받기")를 넣고 "동기화"를 누릅니다. 주소는 하나입니다. 앱이 같은 주소·같은 키로 사전과 다듬기 지시를 함께 받습니다. 사전은 지금 사전에 덧붙이고(지우거나 바꾸지 않음), 다듬기 지시는 받은 것으로 바꿉니다(전 지시는 "이전 값"). 휴대폰에서는 올리지 않습니다.
+- 다듬기 지시를 사전 CSV 안에 섞지 않은 것은, 예전 판 앱이 그 파일을 사전으로만 읽어 다듬기 문장이 사전 항목으로 들어가기 때문입니다.
 
 | 파일 | 하는 일 |
 |---|---|
-| `sync/worker/` | 사전을 주고받는 Worker. 계정 정보는 들어 있지 않고, wrangler에 로그인한 계정으로 배포됩니다 |
-| `scripts/sync-dictionary.sh` | 이 Mac과 Worker 사이에서 사전을 주고받습니다. 주소·키·시크릿은 키체인(`sulsul-dictionary-sync`)에서 읽습니다 |
+| `sync/worker/` | 사전(`/dictionary.csv`)과 다듬기 지시(`/style.txt`)를 주고받는 Worker. 계정 정보는 들어 있지 않고, wrangler에 로그인한 계정으로 배포됩니다 |
+| `scripts/sync-dictionary.sh` | 이 Mac과 Worker 사이에서 사전과 다듬기 지시를 주고받습니다. 주소·키·시크릿은 키체인(`sulsul-dictionary-sync`)에서 읽습니다. 다듬기 지시는 술술 설정(`defaults`의 `styleInstructions`)에서 읽고 씁니다 |
 
 ## 서버 만들기 (처음 한 번)
 
@@ -58,9 +62,11 @@ curl -o "$HOME/Library/Application Support/Sulsul/dictionary.csv" "<복사한 �
 
 ## 평소에
 
-- 사전을 고친 Mac에서 `push`, 쓰는 Mac에서 `pull` 합니다. 차이는 `diff`로 봅니다.
-- 마지막으로 주고받은 뒤 양쪽이 다 바뀌었으면 덮어쓰지 않고 멈춥니다. `diff`로 보고 남길 쪽에서 `push --force` 또는 `pull --force` 합니다.
-- `pull`은 이 Mac의 전 사전을 `dictionary.backup.csv`로 남기고, 서버는 `push`될 때마다 바로 전 판을 `dictionary.prev.csv`로 남깁니다.
+- 사전이나 다듬기 지시를 고친 Mac에서 `push`, 쓰는 Mac에서 `pull` 합니다. 둘을 함께 주고받고, 차이는 `diff`로 봅니다.
+- 마지막으로 주고받은 뒤 양쪽이 다 바뀌었으면(사전과 다듬기 지시를 따로 본다) 덮어쓰지 않고 멈춥니다. `diff`로 보고 남길 쪽에서 `push --force` 또는 `pull --force` 합니다.
+- `pull`은 이 Mac의 전 사전을 `dictionary.backup.csv`로, 전 다듬기 지시를 술술 설정의 "이전 값"으로 남깁니다. 서버는 `push`될 때마다 바로 전 판을 `dictionary.prev.csv`·`style.prev.txt`로 남깁니다.
+- 이 Mac에서 다듬기 지시를 한 번도 바꾸지 않았으면(기본값) `push`는 다듬기 지시를 올리지 않습니다.
+- 서버를 이 판으로 처음 올리면(다듬기 지시를 다루기 전 Worker를 쓰고 있었다면) `sync/worker`에서 `npx wrangler@4 deploy`를 한 번 다시 합니다. 그 전에는 휴대폰과 Mac의 `pull`이 사전만 받고, `push`는 사전을 올린 뒤 다듬기 지시에서 멈추며 그렇게 알려 줍니다.
 
 ```sh
 cd sync/worker && npx wrangler@4 r2 object get sulsul-dictionary/dictionary.prev.csv --remote --file prev.csv

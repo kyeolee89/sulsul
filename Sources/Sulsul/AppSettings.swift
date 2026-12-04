@@ -111,6 +111,15 @@ final class AppSettings: ObservableObject {
     }
 
     /// 스타일 지시를 저장한다. 바뀌기 전 값은 한 번 되살릴 수 있게 남겨 둔다.
+    /// 앱 밖에서 바꾼 다듬기 지시(`scripts/sync-dictionary.sh pull`이 서버에서 받아 적는다)를 읽어 들인다.
+    /// 다듬을 때마다, 설정 창을 열 때마다 부른다.
+    func reloadStyleInstructions() {
+        let stored = defaults.string(forKey: Key.style) ?? PromptBuilder.defaultStyleInstructions
+        if stored != styleInstructions { styleInstructions = stored }
+        let previous = defaults.string(forKey: Key.previousStyle)
+        if previous != previousStyleInstructions { previousStyleInstructions = previous }
+    }
+
     func saveStyleInstructions(_ text: String) {
         guard text != styleInstructions else { return }
         previousStyleInstructions = styleInstructions
