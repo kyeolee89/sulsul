@@ -11,6 +11,8 @@ import os
 ///     Sulsul --selftest mic [--rounds 5] [--hold 0.1]  마이크를 켰다 꺼 보고 걸리는 시간만 잼(소리는 버림)
 ///     Sulsul --selftest login-item status|on|off     "로그인할 때 술술 실행"을 보거나 바꿈
 ///     Sulsul --selftest logins                        이 Mac에서 찾은 Claude 로그인과, 다듬을 때 써 볼 순서
+///     Sulsul --selftest sync status|run|setup         설정의 "사전·다듬기 동기화"와 같은 길로 동기화한다.
+///                                                     setup 은 주소를 표준 입력으로 받는다. 주소는 출력하지 않는다
 ///
 /// 모델, Claude 설정 폴더, 스타일 지시, 인식 언어, 사전은 앱에 저장된 것을 쓴다. 바꿔서 확인하려면
 /// `--model opus|sonnet|haiku`, `--config-dir <경로(여러 개면 ;로 나눔)>`, `--style <지시>`, `--locale <언어>`, `--dictionary <CSV 파일>`을 준다.
@@ -61,6 +63,8 @@ enum SelfTest {
                 report.merge(loginItem(input)) { $1 }
             case "logins":
                 report.merge(await logins()) { $1 }
+            case "sync":
+                report.merge(await sync(input)) { $1 }
             case "pipeline":
                 let transcription = try await transcribe(input, options: options, flags: flags)
                 report.merge(transcription) { $1 }
@@ -227,6 +231,29 @@ enum SelfTest {
             // 다듬을 때 써 볼 순서(설정 폴더)
             "order": order,
         ]
+    }
+
+    /// 주소에는 시크릿이 들어 있으므로 결과에 넣지 않는다. 설정돼 있는지만 알린다.
+    private static func sync(_ action: String) async -> [String: Any] {
+        let result: SyncScript.Result
+        switch action {
+        case "status":
+            return [
+                "configured": await SyncScript.storedLink() != nil,
+                "last_sync": SyncScript.lastSync().map { ISO8601DateFormatter().string(from: $0) } ?? NSNull(),
+            ]
+        case "run":
+            result = await SyncScript.perform(.sync)
+        case "setup":
+            let text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+            guard let link = SyncLink(text) else { return ["error": "주소가 올바르지 않습니다"] }
+            result = await SyncScript.save(link)
+        default:
+            return ["error": "status, run, setup 중 하나를 주세요"]
+        }
+        var report: [String: Any] = ["status": Int(result.status), "output": result.output, "problems": result.problems]
+        if !result.succeeded && !result.conflicted { report["error"] = "동기화하지 못했습니다" }
+        return report
     }
 
     private static func loginItem(_ action: String) -> [String: Any] {

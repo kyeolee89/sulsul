@@ -4,10 +4,11 @@
 #   scripts/sync-dictionary.sh setup           Worker 주소·키·시크릿을 키체인에 저장한다 (Mac마다 처음 한 번)
 #   scripts/sync-dictionary.sh pull [--force]  서버 것을 받아 이 Mac 사전·다듬기 지시를 바꾼다 (전 사전은 dictionary.backup.csv)
 #   scripts/sync-dictionary.sh push [--force]  이 Mac 사전·다듬기 지시를 서버에 올린다 (서버는 바로 전 판을 남긴다)
+#   scripts/sync-dictionary.sh sync            마지막으로 주고받은 뒤 이 Mac에서 바뀐 것은 올리고, 아니면 받는다 (앱의 "동기화" 단추)
 #   scripts/sync-dictionary.sh diff            서버와 이 Mac의 차이를 본다
 #   scripts/sync-dictionary.sh url             키·시크릿이 든 받기 전용 주소를 출력한다 (| pbcopy 로 복사)
 #
-# 사전과 다듬기 지시마다 마지막으로 주고받은 판을 기억해 두고, 그 뒤 반대쪽이 바뀌었으면 덮어쓰지 않고 멈춘다.
+# 사전과 다듬기 지시마다 마지막으로 주고받은 판을 기억해 두고, 그 뒤 반대쪽이 바뀌었으면 덮어쓰지 않고 멈춘다(끝 상태 3).
 # 그럴 때는 diff 로 보고 남길 쪽을 정한 뒤 --force 를 붙인다.
 # 다듬기 지시는 술술 앱 설정(defaults의 styleInstructions)에 있다. 앱은 다듬을 때마다 다시 읽는다.
 set -euo pipefail
@@ -22,6 +23,14 @@ TMP="$(mktemp -d -t sulsul-sync)"
 trap 'rm -rf "$TMP"' EXIT
 
 die() { printf '✖ %s\n' "$*" >&2; exit 1; }
+# conflict <무엇이 바뀌었는지> <명령줄에서 할 일> — 양쪽이 다 바뀌어 멈춘다. sync 는 나머지 것을 마저 하고 끝에 3으로 끝낸다.
+# 앱(SULSUL_SYNC_FROM_APP)은 할 일을 단추로 보여 주므로 명령 안내를 붙이지 않는다.
+conflict() {
+  printf '✖ %s\n' "$1" >&2
+  if [ -z "${SULSUL_SYNC_FROM_APP:-}" ]; then printf '  %s\n' "$2" >&2; fi
+  if [ -n "${SYNCING:-}" ]; then CONFLICT=1; return 0; fi
+  exit 3
+}
 keychain() { security find-generic-password -s "$SERVICE" -a "$1" -w 2>/dev/null; }
 hash_of() { if [ -f "$1" ]; then shasum -a 256 "$1" | cut -d' ' -f1; else echo none; fi; }
 entries() { echo $(( $(grep -c . "$1") - 1 )); }
@@ -45,11 +54,13 @@ setup() {
   [ -n "$key" ] || read -r -p "키: " key
   [ -n "$secret" ] || { read -r -s -p "시크릿 (입력한 글자는 보이지 않습니다): " secret; echo; }
   [ -n "$url" ] && [ -n "$key" ] && [ -n "$secret" ] || die "주소, 키, 시크릿을 모두 넣어야 합니다"
-  case "$url" in https://*) ;; *) die "주소는 https:// 로 시작해야 합니다" ;; esac
-  security add-generic-password -U -s "$SERVICE" -a url -w "${url%/}"
+  case "$url" in https://*|http://localhost:*|http://127.0.0.1:*) ;; *) die "주소는 https:// 로 시작해야 합니다" ;; esac
+  url="${url%/}"
+  # 서버가 바뀌면 마지막 동기화 기록은 쓸모가 없다. 키나 시크릿만 바꾼 것이면 남긴다.
+  if [ "$(keychain url || true)" != "$url" ]; then rm -f "$STATE" "$STYLE_STATE"; fi
+  security add-generic-password -U -s "$SERVICE" -a url -w "$url"
   security add-generic-password -U -s "$SERVICE" -a key -w "$key"
   security add-generic-password -U -s "$SERVICE" -a secret -w "$secret"
-  rm -f "$STATE" "$STYLE_STATE"
   echo "키체인($SERVICE)에 저장했습니다. 이어서 pull 로 서버 것을 받거나, 처음이면 push 로 올립니다."
 }
 
@@ -94,13 +105,18 @@ fetch_style() {
 
 pull_dictionary() {
   fetch || { echo "사전: 서버에 아직 없습니다. 사전이 있는 Mac에서 먼저 push 합니다"; return; }
+  apply_dictionary "${1:-}"
+}
+
+# fetch 로 받아 둔 서버 사전을 이 Mac 사전으로 삼는다.
+apply_dictionary() {
   local remote; remote="$(version)"
   if [ "$(hash_of "$TMP/body")" = "$(hash_of "$DICT")" ]; then
     remember "$remote"; echo "사전: 이미 같습니다 ($(entries "$DICT")개 항목)"; return
   fi
   local base; base="$(saved 2 "$STATE")"
   if [ "${1:-}" != --force ] && [ -n "$base" ] && [ "$base" != "$(hash_of "$DICT")" ]; then
-    die "이 Mac 사전이 마지막 동기화 뒤에 바뀌었습니다. 올리려면 push, 버리고 서버 것을 받으려면 pull --force (차이는 diff)"
+    conflict "사전: 이 Mac 사전이 마지막 동기화 뒤에 바뀌었습니다" "올리려면 push, 버리고 서버 것을 받으려면 pull --force (차이는 diff)"; return
   fi
   mkdir -p "$DIR"
   if [ -f "$DICT" ]; then cp "$DICT" "$DIR/dictionary.backup.csv"; fi
@@ -111,6 +127,11 @@ pull_dictionary() {
 
 pull_style() {
   fetch_style || { echo "다듬기 지시: 서버에 아직 없습니다. 이 Mac에서 push 하면 올라갑니다"; return; }
+  apply_style "${1:-}"
+}
+
+# fetch_style 로 받아 둔 서버 다듬기 지시를 이 Mac 다듬기 지시로 삼는다.
+apply_style() {
   local remote; remote="$(version)"
   local_style
   if [ "$(hash_of "$TMP/style.remote")" = "$(hash_of "$TMP/style.local")" ]; then
@@ -118,7 +139,7 @@ pull_style() {
   fi
   local base; base="$(saved 2 "$STYLE_STATE")"
   if [ "${1:-}" != --force ] && [ -n "$base" ] && [ "$base" != "$(hash_of "$TMP/style.local")" ]; then
-    die "이 Mac 다듬기 지시가 마지막 동기화 뒤에 바뀌었습니다. 올리려면 push, 버리고 서버 것을 받으려면 pull --force (차이는 diff)"
+    conflict "다듬기 지시: 이 Mac 다듬기 지시가 마지막 동기화 뒤에 바뀌었습니다" "올리려면 push, 버리고 서버 것을 받으려면 pull --force (차이는 diff)"; return
   fi
   # 앱의 "이전 값" 단추로 되돌릴 수 있게 지금 것을 남긴다.
   if [ -f "$TMP/style.local" ]; then defaults write "$DOMAIN" styleInstructionsPrevious -string "$(cat "$TMP/style.local")"; fi
@@ -138,7 +159,7 @@ push_dictionary() {
   local code; code="$(call PUT dictionary.csv "${args[@]}")"
   case "$code" in
     200) remember "$(version)"; echo "사전: 올렸습니다 $(entries "$DICT")개 항목" ;;
-    409) die "서버 사전이 마지막 동기화 뒤에 바뀌었습니다(다른 Mac에서 올림). diff 로 보고 pull 한 뒤 다시 고치거나, 서버 것을 덮어쓰려면 push --force" ;;
+    409) conflict "사전: 이 Mac과 서버 양쪽에서 마지막 동기화 뒤에 바뀌었습니다(다른 Mac에서 올림)" "차이는 diff. 서버 것을 받으려면 pull --force, 이 Mac 것으로 덮어쓰려면 push --force"; return ;;
     *) http_fail "사전을 올리지 못했습니다" "$code" ;;
   esac
 }
@@ -154,10 +175,42 @@ push_style() {
   local code; code="$(call PUT style.txt "${args[@]}")"
   case "$code" in
     200) remember_style "$(version)"; echo "다듬기 지시: 올렸습니다 $(lines "$TMP/style.local")줄" ;;
-    409) die "서버 다듬기 지시가 마지막 동기화 뒤에 바뀌었습니다(다른 Mac에서 올림). diff 로 보고 pull 하거나, 덮어쓰려면 push --force" ;;
+    409) conflict "다듬기 지시: 이 Mac과 서버 양쪽에서 마지막 동기화 뒤에 바뀌었습니다(다른 Mac에서 올림)" "차이는 diff. 서버 것을 받으려면 pull --force, 이 Mac 것으로 덮어쓰려면 push --force"; return ;;
     404) die "서버가 다듬기 지시를 받지 못하는 예전 판입니다. sync/worker 에서 npx wrangler@4 deploy 로 새로 올립니다" ;;
     *) http_fail "다듬기 지시를 올리지 못했습니다" "$code" ;;
   esac
+}
+
+# 마지막으로 주고받은 뒤 이 Mac 쪽이 바뀌었으면 올리고(그 사이 서버도 바뀌었으면 409로 멈춘다), 아니면 받는다.
+# 서버에 아직 없으면 올린다. 이 Mac에서 처음 동기화하는데(기록이 없다) 양쪽 내용이 다르면 멈춘다.
+# 그래서 이 Mac에서 고친 것을 받아서 덮어쓰는 일은 없다.
+sync_dictionary() {
+  if [ -n "$(saved 1 "$STATE")" ] && [ "$(saved 2 "$STATE")" != "$(hash_of "$DICT")" ]; then
+    push_dictionary
+  elif fetch; then
+    if [ -z "$(saved 1 "$STATE")" ] && [ -f "$DICT" ] && [ "$(hash_of "$TMP/body")" != "$(hash_of "$DICT")" ]; then
+      conflict "사전: 이 Mac에서 처음 동기화하는데 이 Mac 사전과 서버 사전이 다릅니다" "차이는 diff. 서버 것을 받으려면 pull, 이 Mac 것으로 덮어쓰려면 push --force"; return
+    fi
+    apply_dictionary
+  elif [ -f "$DICT" ]; then
+    push_dictionary
+  else
+    echo "사전: 이 Mac과 서버 모두 아직 없습니다"
+  fi
+}
+
+sync_style() {
+  local_style
+  if [ -n "$(saved 1 "$STYLE_STATE")" ] && [ "$(saved 2 "$STYLE_STATE")" != "$(hash_of "$TMP/style.local")" ]; then
+    push_style
+  elif fetch_style; then
+    if [ -z "$(saved 1 "$STYLE_STATE")" ] && [ -f "$TMP/style.local" ] && [ "$(hash_of "$TMP/style.remote")" != "$(hash_of "$TMP/style.local")" ]; then
+      conflict "다듬기 지시: 이 Mac에서 처음 동기화하는데 이 Mac 다듬기 지시와 서버 것이 다릅니다" "차이는 diff. 서버 것을 받으려면 pull, 이 Mac 것으로 덮어쓰려면 push --force"; return
+    fi
+    apply_style
+  else
+    push_style
+  fi
 }
 
 show_diff() {
@@ -183,7 +236,8 @@ case "${1:-}" in
   setup) setup ;;
   pull) load; pull_dictionary "${2:-}"; pull_style "${2:-}" ;;
   push) load; push_dictionary "${2:-}"; push_style "${2:-}" ;;
+  sync) load; SYNCING=1; sync_dictionary; sync_style; [ -z "${CONFLICT:-}" ] || exit 3 ;;
   diff) show_diff ;;
   url) load; printf '%s/dictionary.csv?key=%s&secret=%s\n' "$URL" "$KEY" "$SECRET" ;;
-  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

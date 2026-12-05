@@ -28,6 +28,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARY" "$APP/Contents/MacOS/Sulsul"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# 설정의 "사전·다듬기 동기화"가 실행한다. 명령줄에서 쓰는 것과 같은 스크립트다.
+cp scripts/sync-dictionary.sh "$APP/Contents/Resources/sync-dictionary.sh"
 # Finder와 Spotlight에 보이는 이름(술술)
 cp -R Resources/ko.lproj "$APP/Contents/Resources/ko.lproj"
 
