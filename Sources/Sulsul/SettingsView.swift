@@ -34,6 +34,13 @@ final class SettingsViewModel: ObservableObject {
     @Published var launchAtLoginMessage: String?
     /// 고를 수 있는 Claude 로그인.
     @Published var logins: [ClaudeLogin] = []
+    /// 사전·다듬기 동기화 주소 입력란. 키체인에 저장된 주소를 불러와 둔다(가려서 보인다).
+    @Published var syncLink = ""
+    @Published var isSyncing = false
+    @Published var syncMessage: String?
+    /// 이 Mac과 서버가 둘 다 바뀌어 멈췄다. 남길 쪽을 고르는 단추를 보인다.
+    @Published var syncConflict = false
+    @Published var lastSync: Date?
 
     private let controller: DictationController
     private var savedRows: [DictionaryRow] = []
@@ -41,6 +48,8 @@ final class SettingsViewModel: ObservableObject {
     private var dictionaryFileDate: Date?
     private var saveTask: Task<Void, Never>?
     private var refreshTimer: Timer?
+    /// 키체인에 저장돼 있는 동기화 주소. 입력란이 이것과 다르면 동기화하기 전에 새로 저장한다.
+    private var savedSyncLink = ""
 
     init(controller: DictationController) {
         self.controller = controller
@@ -59,6 +68,7 @@ final class SettingsViewModel: ObservableObject {
         launchAtLoginMessage = nil
         logins = ClaudeLogins.choices(selected: controller.settings.selectedLogin)
         refreshPermissions()
+        loadSyncLink()
         Task {
             let supported = await SpeechEngine.supportedLocaleIdentifiers()
             if !supported.isEmpty {
@@ -166,6 +176,79 @@ final class SettingsViewModel: ObservableObject {
             dictionaryMessage = nil
         } catch {
             dictionaryMessage = "사전을 저장하지 못했습니다: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: 사전·다듬기 동기화
+
+    private func loadSyncLink() {
+        lastSync = SyncScript.lastSync()
+        Task {
+            let stored = await SyncScript.storedLink() ?? ""
+            // 그 사이 입력란을 고쳤으면 덮어쓰지 않는다.
+            if syncLink == savedSyncLink { syncLink = stored }
+            savedSyncLink = stored
+        }
+    }
+
+    func sync(_ action: SyncScript.Action = .sync) {
+        guard !isSyncing else { return }
+        isSyncing = true
+        syncMessage = nil
+        Task {
+            await performSync(action)
+            isSyncing = false
+        }
+    }
+
+    private func performSync(_ action: SyncScript.Action) async {
+        let link = syncLink.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 같은 주소를 다시 붙여 넣은 것이면 저장하지 않는다(저장하면 마지막 동기화 기록이 지워진다).
+        if link != savedSyncLink {
+            guard let parsed = SyncLink(link) else {
+                syncMessage = "주소가 올바르지 않습니다. 휴대폰 앱에 넣은 것과 같은 https://…/dictionary.csv?key=…&secret=… 주소를 넣어 주세요."
+                syncConflict = false
+                return
+            }
+            if parsed != SyncLink(savedSyncLink) {
+                let saved = await SyncScript.save(parsed)
+                guard saved.succeeded else {
+                    syncMessage = (["주소를 저장하지 못했습니다."] + saved.problems).joined(separator: "\n")
+                    return
+                }
+                Log.info("사전·다듬기 동기화 주소를 새로 저장함")
+            }
+            savedSyncLink = link
+            syncLink = link
+        }
+
+        // 입력 중이라 아직 저장하지 않은 사전 항목을 먼저 저장해야 동기화에 들어가고, 받은 사전을 덮어쓰지 않는다.
+        flushDictionary()
+        let settings = controller.settings
+        let draftSaved = styleDraft == settings.styleInstructions
+        let result = await SyncScript.perform(action)
+
+        settings.reloadStyleInstructions()
+        if draftSaved { styleDraft = settings.styleInstructions }
+        reloadDictionaryIfChangedOutside()
+        lastSync = SyncScript.lastSync()
+        syncConflict = result.conflicted
+
+        var lines = result.output + result.problems
+        if result.conflicted {
+            lines.append("이 Mac과 서버의 내용이 서로 달라 덮어쓰지 않고 멈췄습니다. 남길 쪽을 골라 주세요.")
+        } else if !result.succeeded {
+            lines.insert("동기화하지 못했습니다.", at: 0)
+        }
+        if !draftSaved {
+            lines.append("저장하지 않은 스타일 지시는 동기화하지 않았습니다.")
+        }
+        syncMessage = lines.joined(separator: "\n")
+        let summary = (result.output + result.problems).joined(separator: " / ")
+        if result.succeeded {
+            Log.info("사전·다듬기 동기화: \(summary)")
+        } else {
+            Log.error("사전·다듬기 동기화 \(result.conflicted ? "멈춤" : "실패")(\(result.status)): \(summary)")
         }
     }
 
@@ -317,6 +400,41 @@ private struct GeneralTab: View {
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                }
+            }
+
+            Section("사전·다듬기 동기화") {
+                SecureField("동기화 주소", text: $model.syncLink, prompt: Text("https://…/dictionary.csv?key=…&secret=…"))
+                HStack {
+                    Button(model.isSyncing ? "동기화하는 중…" : "동기화") { model.sync() }
+                        .disabled(model.isSyncing || model.syncLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if model.isSyncing {
+                        ProgressView().controlSize(.small)
+                    }
+                    Spacer()
+                    if model.syncConflict && !model.isSyncing {
+                        Button("서버 것으로 바꾸기") { model.sync(.takeServer) }
+                            .help("이 Mac의 전 사전은 dictionary.backup.csv로, 전 스타일 지시는 \"이전 값\"으로 남깁니다")
+                        Button("이 Mac 것으로 덮어쓰기") { model.sync(.keepMac) }
+                            .help("서버는 바로 전 판을 남깁니다")
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    if let message = model.syncMessage {
+                        Text(message)
+                            .font(.callout)
+                            .foregroundStyle(model.syncConflict ? .orange : .secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if let last = model.lastSync {
+                        Text("마지막 동기화: \(last.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("휴대폰 앱에 넣은 것과 같은 주소입니다. 마지막 동기화 뒤 이 Mac에서 사전이나 스타일 지시를 고쳤으면 서버에 올리고, 아니면 서버 것을 받습니다. 양쪽에서 다 고쳤거나, 처음 동기화하는데 서로 다르면 덮어쓰지 않고 멈춥니다.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 

@@ -2,14 +2,14 @@
 
 개인 사전과 다듬기 지시(설정의 "스타일 지시")를 Cloudflare Worker 하나에 올려 두고 Mac·iPhone·Android에서 받아 씁니다. Cloudflare R2에 `dictionary.csv`와 `style.txt`로 저장되고, **키와 시크릿이 둘 다 맞아야** 받거나 올릴 수 있습니다. 받아쓰기는 늘 그 기기의 사전과 설정을 읽으므로, 서버는 주고받을 때만 쓰입니다. 쓰는 양이 적어 Cloudflare 무료 범위 안에서 돌아갑니다.
 
-- **Mac**: `scripts/sync-dictionary.sh`로 사전과 다듬기 지시를 함께 올리고(`push`) 받습니다(`pull`). 받은 다듬기 지시는 술술이 다음에 다듬을 때부터 씁니다(앱을 다시 띄우지 않아도 됩니다).
+- **Mac**: 설정 > 일반 > **사전·다듬기 동기화**에 휴대폰과 같은 주소를 넣고 "동기화"를 누릅니다. 마지막 동기화 뒤 이 Mac에서 사전이나 스타일 지시를 고쳤으면 올리고, 아니면 서버 것을 받습니다. 양쪽에서 다 고쳤거나, 이 Mac에서 처음 동기화하는데 서로 다르면 덮어쓰지 않고 멈추며, "서버 것으로 바꾸기"와 "이 Mac 것으로 덮어쓰기" 중에서 고릅니다. 이 단추는 앱 안에 들어 있는 `scripts/sync-dictionary.sh`를 실행하므로(`sync`, `pull --force`, `push --force`), 터미널에서 스크립트로 주고받아도 같습니다. 주소는 나눠서 키체인(`sulsul-dictionary-sync`)에 저장합니다. 받은 다듬기 지시는 술술이 다음에 다듬을 때부터 씁니다(앱을 다시 띄우지 않아도 됩니다).
 - **iPhone·Android**: 앱의 설정 > **사전·다듬기 동기화**에 받기 전용 주소(아래 "주소 하나로 받기")를 넣고 "동기화"를 누릅니다. 주소는 하나입니다. 앱이 같은 주소·같은 키로 사전과 다듬기 지시를 함께 받습니다. 사전은 지금 사전에 덧붙이고(지우거나 바꾸지 않음), 다듬기 지시는 받은 것으로 바꿉니다(전 지시는 "이전 값"). 휴대폰에서는 올리지 않습니다.
 - 다듬기 지시를 사전 CSV 안에 섞지 않은 것은, 예전 판 앱이 그 파일을 사전으로만 읽어 다듬기 문장이 사전 항목으로 들어가기 때문입니다.
 
 | 파일 | 하는 일 |
 |---|---|
 | `sync/worker/` | 사전(`/dictionary.csv`)과 다듬기 지시(`/style.txt`)를 주고받는 Worker. 계정 정보는 들어 있지 않고, wrangler에 로그인한 계정으로 배포됩니다 |
-| `scripts/sync-dictionary.sh` | 이 Mac과 Worker 사이에서 사전과 다듬기 지시를 주고받습니다. 주소·키·시크릿은 키체인(`sulsul-dictionary-sync`)에서 읽습니다. 다듬기 지시는 술술 설정(`defaults`의 `styleInstructions`)에서 읽고 씁니다 |
+| `scripts/sync-dictionary.sh` | 이 Mac과 Worker 사이에서 사전과 다듬기 지시를 주고받습니다. 주소·키·시크릿은 키체인(`sulsul-dictionary-sync`)에서 읽습니다. 다듬기 지시는 술술 설정(`defaults`의 `styleInstructions`)에서 읽고 씁니다. 앱을 빌드할 때 앱 안에도 넣어, 설정의 "동기화" 단추가 이것을 실행합니다 |
 
 ## 서버 만들기 (처음 한 번)
 
@@ -34,7 +34,7 @@ unset SULSUL_SYNC_URL SULSUL_SYNC_KEY SULSUL_SYNC_SECRET
 
 ## 다른 Mac에서
 
-술술을 설치한 뒤 이 폴더에서:
+술술을 설치한 뒤 설정 > 일반 > 사전·다듬기 동기화에 휴대폰과 같은 주소(아래 "주소 하나로 받기")를 넣고 "동기화"를 누르면 됩니다. 이 Mac 사전이나 스타일 지시가 서버 것과 다르면 멈추고 고르게 합니다. 새로 설치한 Mac이면 "서버 것으로 바꾸기"를 누릅니다(전 사전은 `dictionary.backup.csv`). 터미널에서 하려면 이 폴더에서:
 
 ```sh
 scripts/sync-dictionary.sh setup    # 주소, 키, 시크릿을 묻습니다
@@ -56,14 +56,14 @@ scripts/sync-dictionary.sh url | pbcopy     # 링크를 클립보드로 복사�
 curl -o "$HOME/Library/Application Support/Sulsul/dictionary.csv" "<복사한 링크>"
 ```
 
-- 이 링크로는 **받기만** 됩니다. 올리기는 스크립트(`push`)로만 합니다.
+- 휴대폰과 브라우저에서는 이 링크로 **받기만** 됩니다. Mac(설정의 "동기화"나 `push`)은 링크를 키·시크릿으로 나눠 머리글로 보내므로 올리기도 됩니다.
 - 링크에 시크릿이 그대로 들어 있습니다. 브라우저 기록, 셸 기록, 메신저 미리보기에 남을 수 있으니 공개된 곳에 붙이지 않습니다. 새어 나갔으면 시크릿을 바꿉니다(아래).
 - 이렇게 받으면 마지막 동기화 기록이 남지 않습니다. 그 Mac에서 나중에 고쳐 올리려면 `setup` 후 `pull`부터 합니다.
 
 ## 평소에
 
-- 사전이나 다듬기 지시를 고친 Mac에서 `push`, 쓰는 Mac에서 `pull` 합니다. 둘을 함께 주고받고, 차이는 `diff`로 봅니다.
-- 마지막으로 주고받은 뒤 양쪽이 다 바뀌었으면(사전과 다듬기 지시를 따로 본다) 덮어쓰지 않고 멈춥니다. `diff`로 보고 남길 쪽에서 `push --force` 또는 `pull --force` 합니다.
+- 사전이나 다듬기 지시를 고친 Mac에서 `push`, 쓰는 Mac에서 `pull` 합니다. 어느 쪽인지 따지지 않으려면 `sync`(설정의 "동기화"와 같다)를 씁니다. 둘을 함께 주고받고, 차이는 `diff`로 봅니다.
+- 마지막으로 주고받은 뒤 양쪽이 다 바뀌었으면(사전과 다듬기 지시를 따로 본다) 덮어쓰지 않고 멈춥니다(끝 상태 3). `diff`로 보고 남길 쪽에서 `push --force` 또는 `pull --force` 합니다.
 - `pull`은 이 Mac의 전 사전을 `dictionary.backup.csv`로, 전 다듬기 지시를 술술 설정의 "이전 값"으로 남깁니다. 서버는 `push`될 때마다 바로 전 판을 `dictionary.prev.csv`·`style.prev.txt`로 남깁니다.
 - 이 Mac에서 다듬기 지시를 한 번도 바꾸지 않았으면(기본값) `push`는 다듬기 지시를 올리지 않습니다.
 - 서버를 이 판으로 처음 올리면(다듬기 지시를 다루기 전 Worker를 쓰고 있었다면) `sync/worker`에서 `npx wrangler@4 deploy`를 한 번 다시 합니다. 그 전에는 휴대폰과 Mac의 `pull`이 사전만 받고, `push`는 사전을 올린 뒤 다듬기 지시에서 멈추며 그렇게 알려 줍니다.
@@ -72,5 +72,5 @@ curl -o "$HOME/Library/Application Support/Sulsul/dictionary.csv" "<복사한 �
 cd sync/worker && npx wrangler@4 r2 object get sulsul-dictionary/dictionary.prev.csv --remote --file prev.csv
 ```
 
-- 키나 시크릿을 바꾸려면 `secret put`을 다시 하고, Mac마다 `setup`을 다시 합니다.
+- 키나 시크릿을 바꾸려면 `secret put`을 다시 하고, Mac마다 `setup`을 다시 하거나 설정에 새 주소를 넣습니다. 서버 주소가 같으면 마지막 동기화 기록은 그대로 둡니다.
 - 그만 쓰려면 `npx wrangler@4 delete`로 Worker를 지우고 Cloudflare 대시보드에서 `sulsul-dictionary` 버킷을 지웁니다. Mac에서는 `security delete-generic-password -s sulsul-dictionary-sync -a <url|key|secret>`로 키체인 항목을 지웁니다.

@@ -43,6 +43,7 @@
 | `TextInserter.swift` | 클립보드와 ⌘V로 붙여넣기, 클립보드 복원 |
 | `HUD.swift` | 화면 아래 상태 창 |
 | `SettingsView.swift`, `AppSettings.swift` | 설정 창과 설정 값 |
+| `SyncScript.swift` | 설정의 "사전·다듬기 동기화". 앱 묶음에 넣은 `scripts/sync-dictionary.sh`를 실행합니다. 주소 나누기는 `SulsulCore/SyncLink.swift` |
 | `LoginItem.swift` | "로그인할 때 술술 실행" |
 | `SelfTest.swift` | 마이크와 화면 없이 확인하는 명령줄 모드 |
 
@@ -65,6 +66,7 @@ $BIN --selftest replace 글.txt                   # 사전 치환으로 바뀌�
 $BIN --selftest mic                              # 마이크를 켰다 꺼 보고 걸리는 시간만 잼(소리는 버림)
 $BIN --selftest login-item status                # "로그인할 때 술술 실행"을 보거나 바꿈: status, on, off
 $BIN --selftest logins                           # 이 Mac에서 찾은 Claude 로그인과, 다듬을 때 써 볼 순서
+$BIN --selftest sync status                      # 사전·다듬기 동기화: status(설정 여부), run(설정 창의 "동기화"), setup(주소를 표준 입력으로)
 ```
 
 | 옵션 | 뜻 |
