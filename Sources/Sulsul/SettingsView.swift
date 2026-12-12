@@ -862,12 +862,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// Dock 아이콘을 눌렀을 때. 창이 이미 떠 있으면 앞으로만 가져온다(다시 읽으면 치던 스타일 지시가 지워진다)
     func reopen() {
-        guard let window, window.isVisible else {
+        guard let window, window.isVisible || window.isMiniaturized else {
             show(tab: .general)
             return
         }
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        Activation.present(window, name: "설정 창")
     }
 
     /// - Parameter behind: 앞으로 가져오지 않고 다른 창들 뒤에 연다. 작업 중인 화면을 가리지 않고 모양만 확인할 때 쓴다.
@@ -888,10 +887,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if behind {
             window?.orderBack(nil)
         } else {
-            // 창이 열려 있는 동안은 Dock 과 ⌘Tab 에 보통 앱처럼 나타난다
-            NSApp.setActivationPolicy(.regular)
-            NSApp.activate(ignoringOtherApps: true)
-            window?.makeKeyAndOrderFront(nil)
+            // 창이 열려 있는 동안은 Dock 과 ⌘Tab 에 보통 앱처럼 나타나고, 다른 앱이 앞에 있어도 맨 앞에 온다
+            if let window { Activation.present(window, name: "설정 창") }
         }
     }
 
