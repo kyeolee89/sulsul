@@ -9,6 +9,10 @@ enum SyncScript {
         /// 마지막 동기화 뒤 이 Mac에서 바뀐 것은 올리고, 아니면 받는다. 양쪽이 다 바뀌었거나,
         /// 처음 동기화하는데 양쪽 내용이 다르면 멈춘다.
         case sync
+        /// 이 Mac 것을 올린다. 마지막 동기화 뒤 서버도 바뀌었으면 덮어쓰지 않고 멈춘다.
+        case push
+        /// 서버 것을 받는다. 마지막 동기화 뒤 이 Mac 도 바뀌었으면 덮어쓰지 않고 멈춘다.
+        case pull
         /// 양쪽이 다 바뀌었을 때 서버 것을 받는다. 이 Mac 사전은 dictionary.backup.csv, 스타일 지시는 "이전 값"으로 남는다.
         case takeServer
         /// 양쪽이 다 바뀌었을 때 이 Mac 것을 올린다. 서버는 바로 전 판을 남긴다.
@@ -17,6 +21,8 @@ enum SyncScript {
         var arguments: [String] {
             switch self {
             case .sync: ["sync"]
+            case .push: ["push"]
+            case .pull: ["pull"]
             case .takeServer: ["pull", "--force"]
             case .keepMac: ["push", "--force"]
             }
@@ -29,6 +35,8 @@ enum SyncScript {
         let output: [String]
         /// 표준 오류의 줄. 앞의 ✖ 는 뗀다.
         let problems: [String]
+        /// 표준 출력 그대로(diff 처럼 줄 앞 공백과 빈 줄이 뜻을 갖는 출력에 쓴다)
+        var rawOutput = ""
 
         var succeeded: Bool { status == 0 }
         /// 이 Mac과 서버가 둘 다 바뀌어 멈췄다(스크립트의 끝 상태 3).
@@ -58,6 +66,11 @@ enum SyncScript {
 
     static func perform(_ action: Action) async -> Result {
         await run(action.arguments)
+    }
+
+    /// 서버와 이 Mac 의 사전, 다듬기 지시가 어떻게 다른지(아무것도 바꾸지 않는다)
+    static func diff() async -> Result {
+        await run(["diff"])
     }
 
     /// 마지막으로 서버와 주고받은 때. 스크립트가 남기는 기록 파일의 수정 시각이다.
@@ -107,7 +120,8 @@ enum SyncScript {
             return Result(
                 status: process.terminationStatus,
                 output: lines(outputData),
-                problems: lines(errorData).map { $0.hasPrefix("✖ ") ? String($0.dropFirst(2)) : $0 }
+                problems: lines(errorData).map { $0.hasPrefix("✖ ") ? String($0.dropFirst(2)) : $0 },
+                rawOutput: String(decoding: outputData, as: UTF8.self)
             )
         }.value
     }

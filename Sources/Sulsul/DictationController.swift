@@ -478,6 +478,12 @@ final class DictationController {
         hud.flash("최근 결과를 지웠습니다")
     }
 
+    /// 받아쓰는 중이 아니면 안내를 잠깐 띄운다(메뉴바에서 한 동기화의 결과 등). 받아쓰는 중이면 로그에만 남는다
+    func announce(_ text: String, isError: Bool = false) {
+        guard case .idle = phase, pending.isEmpty else { return }
+        hud.flash(text, isError: isError, duration: 3)
+    }
+
     func copyToClipboard(_ text: String) {
         TextInserter.copy(text)
         hud.flash("클립보드에 복사했습니다")

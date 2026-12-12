@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--demo-hud") {
             controller.runHUDDemo()
         } else if let requested = requestedSettingsTab() {
-            // 실행 인자 `--show-settings <general|dictionary|permissions>`로 설정 창을 바로 연다.
+            // 실행 인자 `--show-settings <general|dictionary|sync|permissions>`로 설정 창을 바로 연다.
             // `--behind`를 함께 주면 앞으로 가져오지 않는다.
             settingsWindow.show(tab: requested, behind: CommandLine.arguments.contains("--behind"))
         } else if !permissionsGranted {
@@ -54,6 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return SettingsTab(rawValue: arguments[index + 1])
     }
 
+    /// 설정 창이 열려 Dock 에 있는 동안 Dock 아이콘을 누르면 창을 앞으로
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        settingsWindow.reopen()
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         controller?.shutdown()
     }
@@ -71,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - 메뉴
 
     /// 설정 창의 입력란에서 ⌘C, ⌘V, ⌘A 같은 단축키가 동작하려면 편집 메뉴가 있어야 한다.
+    /// 평소에는 보이지 않고, 설정 창을 열어 Dock 에 나타나 있는 동안 화면 위 메뉴 막대에 보인다.
     private func installMainMenu() {
         let mainMenu = NSMenu()
 
@@ -159,6 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         accounts.submenu = makeAccountMenu()
         menu.addItem(accounts)
         addItem("사전 편집…", to: menu, action: #selector(openDictionary))
+        let sync = NSMenuItem(title: settingsWindow.isSyncing ? "사전과 다듬기 지시 동기화 중…" : "사전과 다듬기 지시 동기화", action: nil, keyEquivalent: "")
+        sync.submenu = makeSyncMenu()
+        menu.addItem(sync)
         addItem("설정…", to: menu, action: #selector(openSettings), key: ",")
         addItem("로그 보기", to: menu, action: #selector(openLog))
         menu.addItem(.separator())
@@ -220,6 +230,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .state = settings.claudeAccountFallback ? .on : .off
         return menu
     }
+
+    /// 사전과 다듬기 지시 동기화: 서버와 비교, 올리기, 내려받기, 알아서 맞추기
+    private func makeSyncMenu() -> NSMenu {
+        let menu = NSMenu()
+        // 동기화하는 동안 막으려면 자동 켜기를 끈다
+        menu.autoenablesItems = false
+        let enabled = !settingsWindow.isSyncing
+        for (title, action) in [
+            ("서버와 비교…", #selector(syncCompare)),
+            ("올리기 (이 Mac → 서버)", #selector(syncPush)),
+            ("내려받기 (서버 → 이 Mac)", #selector(syncPull)),
+            ("알아서 맞추기 (바뀐 쪽을 옮김)", #selector(syncAuto)),
+        ] {
+            addItem(title, to: menu, action: action).isEnabled = enabled
+        }
+        menu.addItem(.separator())
+        addItem("동기화 설정…", to: menu, action: #selector(openSyncSettings))
+        return menu
+    }
+
+    @objc private func syncCompare() { settingsWindow.compareWithServer() }
+    @objc private func syncPush() { settingsWindow.runSync(.push) }
+    @objc private func syncPull() { settingsWindow.runSync(.pull) }
+    @objc private func syncAuto() { settingsWindow.runSync(.sync) }
+    @objc private func openSyncSettings() { settingsWindow.show(tab: .sync) }
 
     @objc private func selectLogin(_ sender: NSMenuItem) {
         guard let directory = sender.representedObject as? String else { return }

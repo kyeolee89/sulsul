@@ -11,8 +11,8 @@ import os
 ///     Sulsul --selftest mic [--rounds 5] [--hold 0.1]  마이크를 켰다 꺼 보고 걸리는 시간만 잼(소리는 버림)
 ///     Sulsul --selftest login-item status|on|off     "로그인할 때 술술 실행"을 보거나 바꿈
 ///     Sulsul --selftest logins                        이 Mac에서 찾은 Claude 로그인과, 다듬을 때 써 볼 순서
-///     Sulsul --selftest sync status|run|setup         설정의 "사전·다듬기 동기화"와 같은 길로 동기화한다.
-///                                                     setup 은 주소를 표준 입력으로 받는다. 주소는 출력하지 않는다
+///     Sulsul --selftest sync status|run|diff|setup    설정의 동기화 탭과 같은 길로 동기화한다. run 은 "알아서 맞추기",
+///                                                     diff 는 "서버와 비교"(덩어리마다 요약). setup 은 주소를 표준 입력으로 받는다. 주소는 출력하지 않는다
 ///
 /// 모델, Claude 설정 폴더, 스타일 지시, 인식 언어, 사전은 앱에 저장된 것을 쓴다. 바꿔서 확인하려면
 /// `--model opus|sonnet|haiku`, `--config-dir <경로(여러 개면 ;로 나눔)>`, `--style <지시>`, `--locale <언어>`, `--dictionary <CSV 파일>`을 준다.
@@ -244,12 +244,22 @@ enum SelfTest {
             ]
         case "run":
             result = await SyncScript.perform(.sync)
+        case "diff":
+            result = await SyncScript.diff()
+            guard result.succeeded else { break }
+            let diff = SyncDiff.parse(result.rawOutput)
+            return [
+                "differs": diff.differs,
+                "sections": diff.sections.map { section in
+                    ["title": section.title, "summary": section.summary, "differs": section.differs, "lines": section.lines.count]
+                },
+            ]
         case "setup":
             let text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
             guard let link = SyncLink(text) else { return ["error": "주소가 올바르지 않습니다"] }
             result = await SyncScript.save(link)
         default:
-            return ["error": "status, run, setup 중 하나를 주세요"]
+            return ["error": "status, run, diff, setup 중 하나를 주세요"]
         }
         var report: [String: Any] = ["status": Int(result.status), "output": result.output, "problems": result.problems]
         if !result.succeeded && !result.conflicted { report["error"] = "동기화하지 못했습니다" }
