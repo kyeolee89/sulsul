@@ -62,6 +62,10 @@ scripts/sync-dictionary.sh url | pbcopy     # 링크를 클립보드로 복사�
 curl -o "$HOME/Library/Application Support/Sulsul/dictionary.csv" "<복사한 링크>"
 ```
 
+설정 > 동기화 탭의 "주소 복사"도 같은 링크를 클립보드에 넣습니다.
+
+- Worker 를 다른 앱과 묶어 경로 아래에 둬도 됩니다. 그때 주소는 `https://<Worker 주소>/sulsul/dictionary.csv?key=…&secret=…` 처럼 경로 앞부분이 붙고, Mac 은 그 앞부분까지를 서버 주소로 저장합니다.
+
 - 휴대폰과 브라우저에서는 이 링크로 **받기만** 됩니다. Mac(설정의 동기화 탭이나 `push`)은 링크를 키·시크릿으로 나눠 머리글로 보내므로 올리기도 됩니다.
 - 링크에 시크릿이 그대로 들어 있습니다. 브라우저 기록, 셸 기록, 메신저 미리보기에 남을 수 있으니 공개된 곳에 붙이지 않습니다. 새어 나갔으면 시크릿을 바꿉니다(아래).
 - 이렇게 받으면 마지막 동기화 기록이 남지 않습니다. 그 Mac에서 나중에 고쳐 올리려면 `setup` 후 `pull`부터 합니다.

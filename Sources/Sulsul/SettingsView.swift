@@ -219,6 +219,19 @@ final class SettingsViewModel: ObservableObject {
         syncLink.trimmingCharacters(in: .whitespacesAndNewlines) != savedSyncLink
     }
 
+    /// 휴대폰 앱이나 다른 Mac 에 넣을 주소를 클립보드로만 꺼낸다(화면에는 내지 않는다)
+    func copySyncLink() {
+        Task {
+            guard let link = await SyncScript.storedLink() else {
+                syncMessage = "저장된 주소가 없습니다."
+                return
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(link, forType: .string)
+            syncMessage = "주소를 클립보드에 복사했습니다(키와 시크릿이 들어 있습니다). 휴대폰 앱이나 다른 Mac 에 붙여 넣으면 됩니다."
+        }
+    }
+
     /// 주소만 저장한다(주고받지 않음)
     func saveSyncLink() {
         guard !isSyncing else { return }
@@ -531,6 +544,9 @@ private struct SyncTab: View {
                 HStack {
                     Button("저장") { model.saveSyncLink() }
                         .disabled(model.isSyncing || !model.syncLinkChanged)
+                    Button("주소 복사") { model.copySyncLink() }
+                        .disabled(model.syncServer == nil)
+                        .help("휴대폰 앱이나 다른 Mac 에 넣을 주소를 클립보드에 복사합니다")
                     Spacer()
                 }
                 LabeledContent("지금 쓰는 서버") {
