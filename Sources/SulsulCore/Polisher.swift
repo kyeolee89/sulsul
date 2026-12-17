@@ -1,6 +1,6 @@
 import Foundation
 
-/// 다듬는 데 쓰는 Claude 모델. 값은 Claude Code의 모델 별칭이다.
+/// 다듬는 데 쓰는 Claude 모델. 값은 Claude Code의 모델 별칭이다. API 키로 다듬을 때 쓰는 모델은 `apiModel`이다.
 public enum PolishModel: String, CaseIterable, Identifiable, Sendable {
     case opus
     case sonnet
@@ -46,6 +46,8 @@ public struct PolishResult: Sendable, Equatable {
 public enum PolishError: Error, LocalizedError, Equatable {
     case claudeNotFound
     case authentication(String)
+    /// Claude API 키가 없거나 틀렸다.
+    case invalidAPIKey(String)
     /// 구독 플랜의 사용 한도에 도달했다. 풀리는 시각은 claude가 알려 준 문구(`failureReason`)에 들어 있다.
     case usageLimit(String)
     case timeout
@@ -57,6 +59,7 @@ public enum PolishError: Error, LocalizedError, Equatable {
         switch self {
         case .claudeNotFound: return "Claude Code를 찾지 못했습니다"
         case .authentication: return "Claude 로그인이 만료되었습니다"
+        case .invalidAPIKey: return "Claude API 키를 확인해야 합니다"
         case .usageLimit: return "Claude 사용 한도에 도달했습니다"
         case .timeout: return "다듬기 시간이 초과되었습니다"
         case .cancelled: return "취소했습니다"
@@ -67,7 +70,8 @@ public enum PolishError: Error, LocalizedError, Equatable {
     /// claude가 알려 준 자세한 원인.
     public var failureReason: String? {
         switch self {
-        case .authentication(let detail), .usageLimit(let detail), .failed(let detail): return detail.isEmpty ? nil : detail
+        case .authentication(let detail), .invalidAPIKey(let detail), .usageLimit(let detail), .failed(let detail):
+            return detail.isEmpty ? nil : detail
         case .claudeNotFound, .timeout, .cancelled: return nil
         }
     }
@@ -76,14 +80,35 @@ public enum PolishError: Error, LocalizedError, Equatable {
         switch self {
         case .authentication: return "터미널에서 claude auth login을 실행하거나 설정의 Claude 설정 폴더를 확인하세요"
         case .claudeNotFound: return "Claude Code를 설치한 뒤 다시 시도하세요"
+        case .invalidAPIKey: return "설정에서 API 키를 다시 넣어 주세요"
         case .usageLimit: return "한도가 풀릴 때까지는 받아쓴 글이 다듬어지지 않은 채 들어갑니다"
         case .timeout, .cancelled, .failed: return nil
         }
     }
 }
 
+/// 다듬기를 기다리는 시간. 구독(`ClaudeCode`)과 API 키(`ClaudeAPI`)가 같은 값을 쓴다.
+public enum PolishTiming {
+    /// 고른 모델이 이 시간 안에 답하지 않으면 빠른 모델에도 같은 글을 보낸다.
+    public static let hedgeDelay: TimeInterval = 4
+    /// 다듬기를 기다리는 최대 시간. 넘기면 받아쓴 글을 그대로 쓴다.
+    public static let deadline: TimeInterval = 8
+
+    /// 생각 수준(`effort`)에 맞춘 기다림. 높게 고르면 생각이 길어지므로 빠른 모델로 넘어가기 전과 포기하기 전까지 더 기다린다.
+    /// nil은 모델 기본값(Claude 5.5 모델은 medium)으로 본다.
+    public static func waits(effort: String?) -> (hedgeDelay: TimeInterval, deadline: TimeInterval) {
+        switch effort ?? "medium" {
+        case "low": return (hedgeDelay, deadline)
+        case "medium": return (6, 12)
+        case "high": return (10, 20)
+        default: return (15, 30)
+        }
+    }
+}
+
 /// 다듬기 한 번. 만드는 즉시 준비를 시작하고, 받아쓴 글이 확정되면 `run`을 부른다.
-/// 지금은 Claude Code 호출(`ClaudeCode.makePolishSession`)뿐이고, 다른 방식을 더하려면 이 프로토콜을 구현한다.
+/// Claude Code 호출(`ClaudeCode.makePolishSession`)과 Claude API 호출(`ClaudeAPI.makePolishSession`)이 있고,
+/// 무엇을 쓸지는 `PolishBackend`가 정한다. 다른 방식을 더하려면 이 프로토콜을 구현한다.
 public protocol PolishSession: AnyObject, Sendable {
     func run(transcript: String) async throws -> PolishResult
     func cancel()

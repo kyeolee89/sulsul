@@ -12,6 +12,7 @@ final class AppSettings: ObservableObject {
         static let hotkeyMode = "hotkeyMode"
         static let locale = "localeIdentifier"
         static let polishEnabled = "polishEnabled"
+        static let provider = "polishProvider"
         static let model = "model"
         static let style = "styleInstructions"
         static let previousStyle = "styleInstructionsPrevious"
@@ -35,6 +36,12 @@ final class AppSettings: ObservableObject {
     @Published var polishEnabled: Bool {
         didSet { defaults.set(polishEnabled, forKey: Key.polishEnabled) }
     }
+    /// 다듬는 방법: 구독(Claude Code 로그인) 또는 Claude API 키.
+    @Published var polishProvider: PolishProvider {
+        didSet { defaults.set(polishProvider.rawValue, forKey: Key.provider) }
+    }
+    /// 키체인에서 읽어 둔 Claude API 키. 없으면 빈 문자열이다. 키체인 밖에는 저장하지 않고 로그에도 남기지 않는다.
+    @Published private(set) var apiKey = ""
     @Published var model: PolishModel {
         didSet { defaults.set(model.rawValue, forKey: Key.model) }
     }
@@ -69,6 +76,7 @@ final class AppSettings: ObservableObject {
         hotkeyMode = defaults.string(forKey: Key.hotkeyMode).flatMap(HotkeyMode.init(rawValue:)) ?? .toggle
         localeIdentifier = defaults.string(forKey: Key.locale) ?? "ko_KR"
         polishEnabled = defaults.object(forKey: Key.polishEnabled) as? Bool ?? true
+        polishProvider = defaults.string(forKey: Key.provider).flatMap(PolishProvider.init(rawValue:)) ?? .subscription
         model = defaults.string(forKey: Key.model).flatMap(PolishModel.init(rawValue:)) ?? .opus
         styleInstructions = defaults.string(forKey: Key.style) ?? PromptBuilder.defaultStyleInstructions
         previousStyleInstructions = defaults.string(forKey: Key.previousStyle)
@@ -108,6 +116,37 @@ final class AppSettings: ObservableObject {
             found: claudeAccountFallback ? ClaudeLogins.directories() : [],
             fallback: claudeAccountFallback
         )
+    }
+
+    /// 지금 고른 다듬는 방법과 거기에 필요한 것.
+    var polishBackend: PolishBackend {
+        switch polishProvider {
+        case .subscription: return .claudeCode(configDirectories: polishLogins)
+        case .apiKey: return .api(key: apiKey)
+        }
+    }
+
+    /// 키체인의 API 키를 읽어 둔다. 앱을 켤 때와 설정 창을 열 때 부른다.
+    /// 시험할 때는 환경 변수 `SULSUL_API_KEY`로 다른 키를 쓸 수 있다(저장하지 않는다).
+    func loadAPIKey() async {
+        if let testKey = ProcessInfo.processInfo.environment["SULSUL_API_KEY"], !testKey.isEmpty {
+            apiKey = testKey
+            return
+        }
+        apiKey = await APIKeyStore.load() ?? ""
+    }
+
+    /// 키를 키체인에 저장하고 바로 쓴다. 저장하지 못하면 쓰던 키를 그대로 둔다.
+    func saveAPIKey(_ key: String) async -> Bool {
+        guard await APIKeyStore.save(key) else { return false }
+        apiKey = key
+        return true
+    }
+
+    func deleteAPIKey() async -> Bool {
+        guard await APIKeyStore.delete() else { return false }
+        apiKey = ""
+        return true
     }
 
     /// 스타일 지시를 저장한다. 바뀌기 전 값은 한 번 되살릴 수 있게 남겨 둔다.

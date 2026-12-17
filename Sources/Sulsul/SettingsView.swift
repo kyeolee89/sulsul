@@ -45,6 +45,10 @@ final class SettingsViewModel: ObservableObject {
     @Published var launchAtLoginMessage: String?
     /// 고를 수 있는 Claude 로그인.
     @Published var logins: [ClaudeLogin] = []
+    /// API 키 입력란. 저장하면 비운다. 저장된 키는 입력란에 다시 불러오지 않는다.
+    @Published var apiKeyDraft = ""
+    @Published var apiKeyMessage: String?
+    @Published var isCheckingAPIKey = false
     /// 사전·다듬기 동기화 주소 입력란. 키체인에 저장된 주소를 불러와 둔다(가려서 보인다).
     @Published var syncLink = ""
     @Published var isSyncing = false
@@ -86,8 +90,10 @@ final class SettingsViewModel: ObservableObject {
         launchAtLogin = LoginItem.isEnabled
         launchAtLoginMessage = nil
         logins = ClaudeLogins.choices(selected: controller.settings.selectedLogin)
+        apiKeyMessage = nil
         refreshPermissions()
         loadSyncLink()
+        Task { await controller.settings.loadAPIKey() }
         Task {
             let supported = await SpeechEngine.supportedLocaleIdentifiers()
             if !supported.isEmpty {
@@ -361,6 +367,52 @@ final class SettingsViewModel: ObservableObject {
         return parts.isEmpty ? "동기화했습니다" : parts.joined(separator: " / ")
     }
 
+    // MARK: Claude API 키
+
+    /// 입력란의 키를 API에 확인하고 저장한다. 서버가 거절한 키는 저장하지 않아, 쓰던 키가 있으면 그대로 남는다.
+    func saveAPIKey() {
+        guard !isCheckingAPIKey else { return }
+        guard let key = ClaudeAPIKey.normalized(apiKeyDraft) else {
+            apiKeyMessage = "키 모양이 아닙니다. sk-ant- 로 시작하는 키만 붙여 넣어 주세요."
+            return
+        }
+        isCheckingAPIKey = true
+        apiKeyMessage = nil
+        let settings = controller.settings
+        Task {
+            defer { isCheckingAPIKey = false }
+            let model = settings.model.apiModel
+            var problem: String?
+            do {
+                // 모델 정보 조회는 요금이 나가지 않는다.
+                _ = try await ClaudeAPIClient(apiKey: key).retrieveModel(model.id)
+            } catch {
+                let reason = [error.localizedDescription, (error as? LocalizedError)?.failureReason].compactMap { $0 }.joined(separator: ": ")
+                if case PolishError.invalidAPIKey = error {
+                    apiKeyMessage = "저장하지 않았습니다. Claude가 이 키를 받지 않습니다. (\(reason))"
+                    return
+                }
+                problem = reason
+            }
+            guard await settings.saveAPIKey(key) else {
+                apiKeyMessage = "키체인에 저장하지 못했습니다."
+                return
+            }
+            apiKeyDraft = ""
+            apiKeyMessage = problem.map { "저장했지만 확인하지 못했습니다. (\($0))" }
+                ?? "키를 확인하고 저장했습니다. 실제로 다듬어지는지는 아래 \"다듬기 확인\"으로 볼 수 있습니다."
+        }
+    }
+
+    func deleteAPIKey() {
+        guard !isCheckingAPIKey else { return }
+        isCheckingAPIKey = true
+        Task {
+            apiKeyMessage = await controller.settings.deleteAPIKey() ? "키를 지웠습니다." : "키를 지우지 못했습니다."
+            isCheckingAPIKey = false
+        }
+    }
+
     // MARK: 다듬기 확인
 
     func runTest() {
@@ -434,20 +486,30 @@ private struct GeneralTab: View {
 
             Section("다듬기") {
                 Toggle("Claude로 다듬기", isOn: $settings.polishEnabled)
+                Picker("다듬는 방법", selection: $settings.polishProvider) {
+                    ForEach(PolishProvider.allCases) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                }
+                switch settings.polishProvider {
+                case .subscription:
+                    Picker("Claude 계정", selection: Binding(
+                        get: { settings.selectedLogin },
+                        set: { settings.claudeConfigDirectory = $0 }
+                    )) {
+                        ForEach(model.logins) { login in
+                            Text(login.title).tag(login.directory)
+                        }
+                    }
+                    Toggle("한도에 걸리면 다른 계정으로 자동 전환", isOn: $settings.claudeAccountFallback)
+                case .apiKey:
+                    apiKeyFields
+                }
                 Picker("모델", selection: $settings.model) {
                     ForEach(PolishModel.allCases) { model in
                         Text(model.displayName).tag(model)
                     }
                 }
-                Picker("Claude 계정", selection: Binding(
-                    get: { settings.selectedLogin },
-                    set: { settings.claudeConfigDirectory = $0 }
-                )) {
-                    ForEach(model.logins) { login in
-                        Text(login.title).tag(login.directory)
-                    }
-                }
-                Toggle("한도에 걸리면 다른 계정으로 자동 전환", isOn: $settings.claudeAccountFallback)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("스타일 지시")
@@ -486,16 +548,18 @@ private struct GeneralTab: View {
                     }
                     .controlSize(.small)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    TextField("Claude 설정 폴더", text: $settings.claudeConfigDirectory, prompt: Text("비워 두면 ~/.claude"), axis: .vertical)
-                        .lineLimit(1...3)
-                    Text("위에서 고른 계정의 폴더입니다. 목록에 없는 로그인을 쓰려면 그 설정 폴더를 직접 적습니다.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .onChange(of: settings.claudeConfigDirectory) {
-                    model.logins = ClaudeLogins.choices(selected: settings.selectedLogin)
+                if settings.polishProvider == .subscription {
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField("Claude 설정 폴더", text: $settings.claudeConfigDirectory, prompt: Text("비워 두면 ~/.claude"), axis: .vertical)
+                            .lineLimit(1...3)
+                        Text("위에서 고른 계정의 폴더입니다. 목록에 없는 로그인을 쓰려면 그 설정 폴더를 직접 적습니다.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .onChange(of: settings.claudeConfigDirectory) {
+                        model.logins = ClaudeLogins.choices(selected: settings.selectedLogin)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -520,6 +584,43 @@ private struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// API 키를 넣고, 확인하고, 지우는 칸.
+    private var apiKeyFields: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                SecureField("API 키", text: $model.apiKeyDraft, prompt: Text("sk-ant-…"))
+                    .onSubmit { model.saveAPIKey() }
+                if model.isCheckingAPIKey {
+                    ProgressView().controlSize(.small)
+                }
+                Button("확인하고 저장") { model.saveAPIKey() }
+                    .disabled(model.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isCheckingAPIKey)
+            }
+            HStack {
+                if settings.apiKey.isEmpty {
+                    Text("저장된 키가 없습니다. 키를 넣기 전에는 받아쓴 글이 다듬어지지 않은 채 들어갑니다.")
+                        .foregroundStyle(.orange)
+                } else {
+                    Text("저장된 키: \(ClaudeAPIKey.hint(settings.apiKey))")
+                    Button("지우기") { model.deleteAPIKey() }
+                        .controlSize(.small)
+                        .disabled(model.isCheckingAPIKey)
+                }
+            }
+            .font(.callout)
+            if let message = model.apiKeyMessage {
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            Text("키는 platform.claude.com 에서 만들고, 이 Mac의 키체인에만 저장합니다. 구독과 별개로 쓴 만큼 API 요금이 나가며, 실패해도 구독으로 넘어가지 않습니다.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var styleChanged: Bool {

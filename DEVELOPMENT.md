@@ -6,14 +6,15 @@
 
 ```
 단축키 ─┬─ 마이크 녹음 ──▶ SpeechAnalyzer ──▶ 받아쓴 글
-        └─ claude 프로세스 미리 띄움 ────────────┐
+        └─ claude 프로세스(또는 API 연결) 준비 ───┐
 단축키 ──▶ 받아쓰기 확정 ──▶ 사전 치환 ──▶ Claude 다듬기 ◀┘
                                            │
                               결과 검사 ──▶ 사전 치환 ──▶ 붙여넣기(⌘V)
 ```
 
 - **받아쓰기**: 기본 설정의 인식기는 말이 끝나거나 쉴 때에야 결과를 몰아서 내놓습니다. 그래서 화면 표시용으로 "빠른 결과" 인식기를 별도 분석기에서 함께 돌리고, 넣을 글은 기본 인식기의 결과를 씁니다. 빠른 쪽은 정확도가 낮아 최종 글로 쓰지 않습니다.
-- **다듬기**: 녹음을 시작할 때 `claude -p` 프로세스를 미리 띄워 두어, 말이 끝난 뒤에는 모델 호출 시간만 남게 합니다. 4초 안에 답이 없으면 빠른 모델(Haiku)에도 같은 글을 보내 먼저 오는 쪽을 쓰고, 8초를 넘기면 받아쓴 글을 그대로 넣습니다. 이 시간들은 `ClaudeCodeSession.swift`의 `ClaudeCode`에 있습니다.
+- **다듬기**: 녹음을 시작할 때 `claude -p` 프로세스를 미리 띄워 두어, 말이 끝난 뒤에는 모델 호출 시간만 남게 합니다. 4초 안에 답이 없으면 빠른 모델(Haiku)에도 같은 글을 보내 먼저 오는 쪽을 쓰고, 8초를 넘기면 받아쓴 글을 그대로 넣습니다. 이 시간들은 `Polisher.swift`의 `PolishTiming`에 있습니다. 생각 수준(effort)은 `low`로 고정합니다. 2026-12에 합성한 글 15종(38~662자)으로 견줘 보니 medium과 high는 긴 글에서 1.3~3배 느려 제한 시간을 넘기기 쉬웠고, `low`가 내용을 빠뜨린 한 가지는 프롬프트 규칙으로 고쳐졌습니다.
+- **다듬는 방법**: 구독(`claude -p`)이 기본이고, 설정에서 Claude API 키로 바꿀 수 있습니다. 어느 쪽이든 `PolishSession`을 만드는 곳만 다르고(`PolishBackend`) 프롬프트, 기다리는 시간, 결과 검사는 같습니다. API 쪽은 녹음을 시작할 때 요금이 나가지 않는 모델 조회로 연결을 열어 둡니다. 한쪽이 실패해도 다른 쪽으로 넘어가지 않습니다.
 - **Claude 계정**: 기본 로그인과 Orca가 계정마다 만들어 두는 설정 폴더(`~/Library/Application Support/orca/claude-profiles/<계정>/home`)를 찾아 목록으로 보여 줍니다. 계정 이름은 Claude Code가 각 설정 폴더에 적어 둔 `.claude.json`에서 읽습니다. 고른 계정이 사용 한도에 걸렸거나 만료되면(자동 전환을 켠 경우) 다음 계정의 프로세스를 그때 띄워 다듬고, 걸린 계정은 풀리는 시각까지 건너뜁니다. 넘어가는 그 한 번만 1초쯤 더 걸립니다.
 - **사전**: 받아쓸 때마다 사전 파일을 다시 읽습니다. 그래서 파일을 고치면 다음 받아쓰기부터 반영됩니다.
 - **마이크**: 엔진을 만드는 데 0.09초, 켜는 데 0.05초가 듭니다(내장 마이크). 토글 방식에서는 단축키를 누르는 순간 엔진을 만들어 두고 떼는 순간 켭니다. 만들어 두는 것만으로는 마이크 표시등이 켜지지 않습니다. 마이크는 소리를 0.1초씩 묶어 넘겨주므로, 끌 때는 키를 뗀 순간까지의 소리가 넘어올 때까지만 기다립니다. 받아쓰는 도중에 입력 장치가 바뀌면 새 장치로 다시 켭니다.
@@ -31,6 +32,8 @@
 | `PolishPipeline.swift` | 사전 치환 → 다듬기 → 결과 검사 → 사전 치환. 앱과 `--selftest`가 함께 씁니다 |
 | `PolishSanitizer.swift` | 다듬은 결과를 받아들일지 검사 |
 | `Polisher.swift` | 다듬기 모델, 결과, 오류, 다듬기 한 번을 나타내는 `PolishSession` |
+| `PolishBackend.swift` | 다듬는 방법(구독, API 키) 고르기와 API 키로 쓸 모델 이름. 새 모델이 나오면 여기서 올립니다 |
+| `ClaudeAPI.swift` | Claude API 호출. iPhone 앱(sulsul-ios)의 같은 파일에서 가져왔습니다 |
 | `ClaudeCodeSession.swift`, `HedgedSession.swift` | `claude -p` 호출과, 느릴 때 빠른 모델을 함께 쓰고 제한 시간을 지키는 장치 |
 | `ClaudeAccounts.swift` | Claude 로그인 찾기, 써 볼 순서, 한도에 걸린 로그인 건너뛰기와 다음 로그인으로 넘어가기 |
 | `Transcription.swift` | SpeechAnalyzer 준비와 받아쓰기 세션 |
@@ -43,6 +46,7 @@
 | `TextInserter.swift` | 클립보드와 ⌘V로 붙여넣기, 클립보드 복원 |
 | `HUD.swift` | 화면 아래 상태 창 |
 | `SettingsView.swift`, `AppSettings.swift` | 설정 창과 설정 값 |
+| `APIKeyStore.swift` | Claude API 키를 키체인(`sulsul-claude-api-key`)에 넣고 읽기. 임시 서명이라 앱이 직접 읽으면 허용 창이 뜨므로 `/usr/bin/security`를 거칩니다 |
 | `SyncScript.swift` | 설정의 동기화 탭과 메뉴바 "사전과 다듬기 지시 동기화". 앱 묶음에 넣은 `scripts/sync-dictionary.sh`(sync, push, pull, diff)를 실행합니다. 주소 나누기는 `SulsulCore/SyncLink.swift`, diff 출력 나누기는 `SulsulCore/SyncDiff.swift` |
 | `LoginItem.swift` | "로그인할 때 술술 실행" |
 | `SelfTest.swift` | 마이크와 화면 없이 확인하는 명령줄 모드 |
@@ -72,6 +76,7 @@ $BIN --selftest sync status                      # 사전과 다듬기 지시 �
 | 옵션 | 뜻 |
 |---|---|
 | `--model opus\|sonnet\|haiku`, `--config-dir <경로>`, `--style <지시>`, `--locale <언어>` | 저장된 설정 대신 이 값으로 확인. `--config-dir`에 `;`로 나눠 여러 개를 주면 그 순서대로 넘어갑니다(결과의 `polish_account`가 몇 번째를 썼는지) |
+| `--provider subscription\|api` | 저장된 다듬는 방법 대신 이것으로 확인. API 키는 앱에 저장된 것을 쓰고, 다른 키로 확인하려면 환경 변수 `SULSUL_API_KEY`로 줍니다 |
 | `--dictionary <CSV 파일>` | 앱의 사전 대신 이 파일로 확인. 사전 초안을 시험할 때 씁니다 |
 | `--app <앱 이름>` | 그 앱에서 입력하는 것으로 치고 다듬기. 앱별 스타일 지시를 확인할 때 씁니다 |
 | `--no-hedge` | 주 모델만 쓰고 답을 끝까지 기다림. 그 모델을 쓸 수 있는 계정인지 볼 때 씁니다 |

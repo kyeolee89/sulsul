@@ -236,7 +236,7 @@ final class DictationController {
         }
         phase = .recording(utterance, session)
 
-        // claude 프로세스는 마이크를 켠 다음에 띄운다. 첫 음절을 놓치지 않는 쪽이 먼저다.
+        // 다듬을 준비(claude 프로세스나 API 연결)는 마이크를 켠 다음에 한다. 첫 음절을 놓치지 않는 쪽이 먼저다.
         if settings.polishEnabled {
             utterance.polishSession = makePolishSession(appName: utterance.target?.localizedName, dictionary: dictionary)
         }
@@ -373,7 +373,7 @@ final class DictationController {
 
     private func log(_ outcome: PolishOutcome) {
         if let result = outcome.result {
-            Log.info("다듬기 \(result.totalMilliseconds)ms (모델 호출 \(result.apiMilliseconds.map(String.init) ?? "?")ms, 출력 \(result.outputTokens.map(String.init) ?? "?")토큰\(result.usedBackup ? ", 빠른 모델 결과 사용(주 모델이 늦거나 실패)" : "")\(result.account > 0 ? ", \(result.account + 1)번째 로그인 사용" : ""))")
+            Log.info("다듬기 \(result.totalMilliseconds)ms (모델 호출 \(result.apiMilliseconds.map(String.init) ?? "?")ms, 출력 \(result.outputTokens.map(String.init) ?? "?")토큰\(result.usedBackup ? ", 빠른 모델 결과 사용(주 모델이 늦거나 실패)" : "")\(result.account > 0 ? ", \(result.account + 1)번째 로그인 사용" : "")\(settings.polishProvider == .apiKey ? ", API 키" : ""))")
         }
         switch outcome.failure {
         case .rejected(let reason): Log.error("다듬은 결과를 버림: \(reason)")
@@ -417,13 +417,16 @@ final class DictationController {
         history = historyStore.add(outcome.text, to: history)
     }
 
-    /// claude 프로세스를 띄워 다듬을 준비를 한다. 기다리는 시간의 규칙은 `ClaudeCode`에 있다.
+    /// 고른 방법으로 다듬을 준비를 한다: claude 프로세스를 띄우거나 API 서버와 연결해 둔다. 기다리는 시간의 규칙은 `PolishTiming`에 있다.
     private func makePolishSession(appName: String?, dictionary: UserDictionary) -> PolishSession {
         // 사전처럼 다듬기 지시도 다른 기기와 동기화할 수 있어(scripts/sync-dictionary.sh) 쓸 때마다 다시 읽는다.
         settings.reloadStyleInstructions()
-        return ClaudeCode.makePolishSession(
+        if settings.polishProvider == .apiKey, settings.apiKey.isEmpty {
+            // 키체인이 잠겨 있는 등으로 켤 때 읽지 못했을 수 있다. 다음 받아쓰기부터 쓰도록 다시 읽어 둔다.
+            Task { await settings.loadAPIKey() }
+        }
+        return settings.polishBackend.makePolishSession(
             model: settings.model,
-            configDirectories: settings.polishLogins,
             systemPrompt: PromptBuilder.systemPrompt(PolishContext(
                 appName: appName,
                 dictionary: dictionary,
@@ -439,8 +442,8 @@ final class DictationController {
         let sample = "어 그러니까 내일 회의는 음 세 시 아니 네 시로 옮기는 걸로 하고 참석자한테 메일 좀 보내줘"
         let dictionary = dictionaryStore.loadOrEmpty()
         let session = makePolishSession(appName: nil, dictionary: dictionary)
-        // 실제로는 말하는 동안 프로세스가 준비된다. 그 조건에 맞춰 잰다.
-        try? await Task.sleep(for: ClaudeCode.startupTime)
+        // 실제로는 말하는 동안 준비가 끝난다. 그 조건에 맞춰 잰다.
+        try? await Task.sleep(for: settings.polishBackend.startupTime)
         let outcome = await PolishPipeline.run(sample, dictionary: dictionary, session: session)
         switch outcome.failure {
         case nil:
