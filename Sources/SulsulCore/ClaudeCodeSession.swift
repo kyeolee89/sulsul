@@ -5,9 +5,9 @@ public enum ClaudeCode {
     /// 주 모델이 늦을 때 함께 달리게 하는 빠른 모델.
     static let fastModel = PolishModel.haiku
     /// 주 모델이 이 시간 안에 답하지 않으면 빠른 모델에도 같은 글을 보낸다.
-    public static let hedgeDelay: TimeInterval = 4
+    public static let hedgeDelay = PolishTiming.hedgeDelay
     /// 다듬기를 기다리는 최대 시간. 넘기면 받아쓴 글을 그대로 쓴다.
-    public static let deadline: TimeInterval = 8
+    public static let deadline = PolishTiming.deadline
     /// claude 프로세스가 뜨는 데 걸리는 시간(넉넉히 잡은 값). 실제 사용에서는 말하는 동안 지나간다.
     /// 다듬기만 따로 확인할 때 이만큼 기다린 뒤 글을 넘기면 실제와 같은 조건이 된다.
     public static let startupTime: Duration = .milliseconds(1200)

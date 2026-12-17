@@ -261,7 +261,7 @@ final class FailoverSession: PolishSession, @unchecked Sendable {
     private static func shouldTryNextAccount(after error: PolishError) -> Bool {
         switch error {
         case .usageLimit, .authentication: return true
-        case .claudeNotFound, .timeout, .cancelled, .failed: return false
+        case .claudeNotFound, .invalidAPIKey, .timeout, .cancelled, .failed: return false
         }
     }
 

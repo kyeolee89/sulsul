@@ -26,9 +26,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.refreshStatusIcon()
         }
         controller.start()
+        Task { await settings.loadAPIKey() }
         refreshStatusIcon()
 
-        Log.info("술술 시작 (손쉬운 사용: \(Permissions.accessibilityGranted ? "허용" : "미허용"), 마이크: \(Self.describe(Permissions.microphoneStatus)), 최근 결과 \(controller.history.count)개, 로그인할 때 실행: \(LoginItem.isEnabled ? "켬" : "끔"))")
+        Log.info("술술 시작 (손쉬운 사용: \(Permissions.accessibilityGranted ? "허용" : "미허용"), 마이크: \(Self.describe(Permissions.microphoneStatus)), 최근 결과 \(controller.history.count)개, 로그인할 때 실행: \(LoginItem.isEnabled ? "켬" : "끔"), 다듬는 방법: \(settings.polishProvider.rawValue))")
 
         if CommandLine.arguments.contains("--demo-hud") {
             controller.runHUDDemo()
@@ -213,9 +214,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.polishEnabled.toggle()
     }
 
-    /// 다듬는 데 쓸 Claude 로그인을 고르는 메뉴. 이 Mac에서 찾은 로그인을 보여 준다.
+    /// 무엇으로 다듬을지 고르는 메뉴. 이 Mac에서 찾은 Claude 로그인(구독)과 API 키를 보여 준다.
     private func makeAccountMenu() -> NSMenu {
         let menu = NSMenu()
+        // 구독을 쓸 때만 뜻이 있는 항목을 막으려면 자동 켜기를 끈다
+        menu.autoenablesItems = false
+        let usesSubscription = settings.polishProvider == .subscription
         for login in ClaudeLogins.choices(selected: settings.selectedLogin) {
             var title = login.title
             if let until = ClaudeCode.skippedUntil(login.directory) {
@@ -223,11 +227,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             let item = addItem(title, to: menu, action: #selector(selectLogin(_:)))
             item.representedObject = login.directory
-            item.state = login.directory == settings.selectedLogin ? .on : .off
+            item.state = usesSubscription && login.directory == settings.selectedLogin ? .on : .off
         }
         menu.addItem(.separator())
-        addItem("한도에 걸리면 다른 계정으로 자동 전환", to: menu, action: #selector(toggleAccountFallback))
-            .state = settings.claudeAccountFallback ? .on : .off
+        let keyTitle = settings.apiKey.isEmpty ? "Claude API 키 (설정에서 넣기)…" : "Claude API 키 (\(ClaudeAPIKey.hint(settings.apiKey)))"
+        addItem(keyTitle, to: menu, action: #selector(selectAPIKey)).state = usesSubscription ? .off : .on
+        menu.addItem(.separator())
+        let fallback = addItem("한도에 걸리면 다른 계정으로 자동 전환", to: menu, action: #selector(toggleAccountFallback))
+        fallback.state = settings.claudeAccountFallback ? .on : .off
+        fallback.isEnabled = usesSubscription
         return menu
     }
 
@@ -259,6 +267,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func selectLogin(_ sender: NSMenuItem) {
         guard let directory = sender.representedObject as? String else { return }
         settings.claudeConfigDirectory = directory
+        settings.polishProvider = .subscription
+    }
+
+    @objc private func selectAPIKey() {
+        settings.polishProvider = .apiKey
+        // 키가 없으면 바로 넣을 수 있게 설정 창을 연다.
+        if settings.apiKey.isEmpty { settingsWindow.show(tab: .general) }
     }
 
     @objc private func toggleAccountFallback() {

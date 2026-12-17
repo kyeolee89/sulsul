@@ -16,6 +16,8 @@ import os
 ///
 /// 모델, Claude 설정 폴더, 스타일 지시, 인식 언어, 사전은 앱에 저장된 것을 쓴다. 바꿔서 확인하려면
 /// `--model opus|sonnet|haiku`, `--config-dir <경로(여러 개면 ;로 나눔)>`, `--style <지시>`, `--locale <언어>`, `--dictionary <CSV 파일>`을 준다.
+/// `--provider subscription|api`로 다듬는 방법을 바꿔 확인한다. API 키는 앱에 저장된 것을 쓰고, 다른 키를 쓰려면
+/// 환경 변수 `SULSUL_API_KEY`로 준다(명령줄 인자로는 받지 않는다). 키는 결과에 넣지 않는다.
 /// `--out <파일>`을 주면 결과 JSON을 그 파일에도 쓴다.
 enum SelfTest {
     /// 값을 받지 않는 옵션. 나머지 옵션은 바로 뒤의 인자를 값으로 가져간다.
@@ -120,9 +122,11 @@ enum SelfTest {
     }
 
     private static func polish(_ transcript: String, options: [String: String], flags: Set<String>) async -> [String: Any] {
+        await AppSettings.shared.loadAPIKey()
         let saved = await MainActor.run {
             let settings = AppSettings.shared
-            return (model: settings.model, logins: settings.polishLogins, style: settings.styleInstructions)
+            return (model: settings.model, provider: settings.polishProvider, logins: settings.polishLogins,
+                    key: settings.apiKey, style: settings.styleInstructions)
         }
         var model = saved.model
         if let name = options["model"] {
@@ -131,27 +135,37 @@ enum SelfTest {
             }
             model = chosen
         }
+        let usesAPI: Bool
+        switch options["provider"] {
+        case nil: usesAPI = saved.provider == .apiKey && options["config-dir"] == nil
+        case "subscription": usesAPI = false
+        case "api": usesAPI = true
+        case let name?: return ["error": "알 수 없는 다듬는 방법: \(name) (subscription, api 중 하나)"]
+        }
+        let backend: PolishBackend = usesAPI
+            ? .api(key: saved.key)
+            : .claudeCode(configDirectories: options["config-dir"].map { ClaudeAccounts(setting: $0).directories } ?? saved.logins)
         let dictionary = dictionary(options)
         // --no-hedge: 주 모델만 쓴다. 그 모델을 쓸 수 있는 계정인지 볼 때 쓰며, 느리더라도 답을 끝까지 기다린다.
         let hedged = !flags.contains("no-hedge")
-        let session = ClaudeCode.makePolishSession(
+        let session = backend.makePolishSession(
             model: model,
-            configDirectories: options["config-dir"].map { ClaudeAccounts(setting: $0).directories } ?? saved.logins,
             systemPrompt: PromptBuilder.systemPrompt(PolishContext(
                 appName: options["app"],
                 dictionary: dictionary,
                 styleInstructions: options["style"] ?? saved.style
             )),
             hedged: hedged,
-            deadline: hedged ? ClaudeCode.deadline : 30
+            deadline: hedged ? PolishTiming.deadline : 30
         )
-        // 실제 사용에서는 말하는 동안 프로세스가 준비된다. 그 조건에 맞춘다.
-        try? await Task.sleep(for: ClaudeCode.startupTime)
+        // 실제 사용에서는 말하는 동안 준비가 끝난다. 그 조건에 맞춘다.
+        try? await Task.sleep(for: backend.startupTime)
         let outcome = await PolishPipeline.run(transcript, dictionary: dictionary, session: session)
 
         var report: [String: Any] = [
             "polish_input": outcome.input,
-            "polish_model": model.rawValue,
+            "polish_provider": usesAPI ? "api" : "subscription",
+            "polish_model": usesAPI ? model.apiModel.id : model.rawValue,
             "final": outcome.text,
         ]
         if let result = outcome.result {

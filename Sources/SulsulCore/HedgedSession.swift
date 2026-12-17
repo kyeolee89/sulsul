@@ -86,7 +86,7 @@ final class HedgedSession: PolishSession, @unchecked Sendable {
         // 로그인 만료나 실행 파일 없음은 예비 쪽도 똑같이 실패하므로 바로 알린다.
         if let polishError = error as? PolishError {
             switch polishError {
-            case .authentication, .claudeNotFound, .cancelled:
+            case .authentication, .invalidAPIKey, .claudeNotFound, .cancelled:
                 fail(error)
                 return
             case .usageLimit where !triesBackupOnUsageLimit:

@@ -2,7 +2,7 @@
 
 이 폴더에서 술술을 설치하는 순서입니다. Claude Code에게 맡길 때는 이 폴더를 열고 **"INSTALL.md대로 술술을 설치해 줘"** 라고 하면 됩니다. 사람이 직접 따라 해도 됩니다.
 
-술술은 단축키를 누르고 말하면 받아쓴 글을 다듬어 커서 위치에 넣어 주는 맥용 메뉴바 앱입니다. 받아쓰기는 Mac 안에서 처리하고(Apple SpeechAnalyzer), 다듬기는 이 Mac에 설치된 Claude Code를 불러서 합니다. API 키는 쓰지 않습니다.
+술술은 단축키를 누르고 말하면 받아쓴 글을 다듬어 커서 위치에 넣어 주는 맥용 메뉴바 앱입니다. 받아쓰기는 Mac 안에서 처리하고(Apple SpeechAnalyzer), 다듬기는 이 Mac에 설치된 Claude Code를 불러서 합니다. API 키는 없어도 됩니다(원하면 설치한 뒤 설정에서 Claude API 키로 다듬도록 바꿀 수 있습니다).
 
 ## 설치를 맡은 Claude에게
 
@@ -128,7 +128,8 @@ sleep 4; tail -3 ~/Library/Logs/Sulsul/sulsul.log   # "술술 시작 (손쉬운 
 | Claude Code를 찾지 못했습니다 | `command -v claude`로 위치를 확인합니다. `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`에 없으면 그중 한 곳에 연결합니다 |
 | 다듬기에 실패했습니다 (`polish_error_detail`이 모델을 쓸 수 없다는 내용) | 이 계정에서 Opus를 못 쓰는 것입니다. 명령에 `--model sonnet`을 넣어 다시 확인하고, 되면 `defaults write dev.sulsul.Sulsul model -string sonnet` 후 앱을 다시 띄웁니다 |
 | 다듬기 시간이 초과되었습니다 | 일시적으로 느린 것일 수 있습니다. 한두 번 다시 해 봅니다 |
-| Claude 사용 한도에 도달했습니다 | 구독 플랜의 한도입니다. `polish_error_detail`에 풀리는 시각이 나옵니다. 설치는 된 것이니 다음 단계로 넘어가고, 한도가 풀린 뒤 다시 확인합니다 |
+| Claude API 키를 확인해야 합니다 | 다듬는 방법을 API 키로 바꾼 경우입니다. 키가 없거나 틀린 것이니 사용자에게 설정에서 키를 다시 넣어 달라고 합니다 |
+| Claude 사용 한도에 도달했습니다 | 구독 플랜의 한도입니다(API 키로 다듬는 중이면 크레딧이나 지출 한도). `polish_error_detail`에 풀리는 시각이 나옵니다. 설치는 된 것이니 다음 단계로 넘어가고, 한도가 풀린 뒤 다시 확인합니다 |
 
 **어느 Claude 계정으로 다듬을지.** 처음에는 Claude Code의 기본 로그인(`~/.claude`)을 씁니다. 아래 명령은 이 Mac에서 찾은 로그인과 지금 고른 것을 보여 줍니다. Orca로 여러 Claude 계정을 쓰는 Mac이라면 그 계정들도 나옵니다.
 
@@ -145,6 +146,8 @@ pkill -x Sulsul; sleep 1; open /Applications/Sulsul.app
 ```
 
 - "한도에 걸리면 다른 계정으로 자동 전환"은 받아쓴 글이 다른 계정을 거쳐 전송되는 일이므로, 사용자가 원한다고 할 때만 켭니다(`defaults write dev.sulsul.Sulsul claudeAccountFallback -bool true`).
+
+**API 키로 다듬고 싶다면.** 사용자가 원할 때만 합니다. 설정 > 일반 > "다듬는 방법"을 "Claude API 키"로 바꾸고 키를 붙여 넣은 뒤 "확인하고 저장"을 누르는 일은 사용자가 직접 합니다. 키를 대화로 받거나 명령에 적지 않습니다. 저장한 뒤 위 다듬기 명령에 `--provider api`를 더해 확인합니다.
 
 ## 5. 받아쓰기 확인 (선택)
 
