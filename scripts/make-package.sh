@@ -4,7 +4,8 @@
 # 안에 들어가는 것
 #   - 소스 전체와 INSTALL.md (Xcode가 있으면 여기서 빌드해 설치)
 #   - prebuilt/Sulsul.app (Xcode가 없을 때 바로 설치)
-# 개인 사전과 설정은 넣지 않는다.
+# 개인 사전과 설정은 넣지 않는다. 소스는 git 이 추적하는 파일만 담는다. 폴더를 통째로 담으면
+# .wrangler(Cloudflare 작업 캐시) 같은 이 Mac만의 파일이 공개 묶음에 섞인다.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -16,10 +17,7 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 mkdir -p "$STAGE/$NAME"
-rsync -a \
-    --exclude '.build' --exclude 'build' --exclude 'dist' --exclude '.git' \
-    --exclude '.swiftpm' --exclude '.DS_Store' \
-    ./ "$STAGE/$NAME/"
+git ls-files -z | rsync -a --from0 --files-from=- ./ "$STAGE/$NAME/"
 mkdir -p "$STAGE/$NAME/prebuilt"
 ditto build/Sulsul.app "$STAGE/$NAME/prebuilt/Sulsul.app"
 
