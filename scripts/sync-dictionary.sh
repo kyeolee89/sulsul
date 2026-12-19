@@ -6,6 +6,7 @@
 #   scripts/sync-dictionary.sh push [--force]  이 Mac 사전·다듬기 지시를 서버에 올린다 (서버는 바로 전 판을 남긴다)
 #   scripts/sync-dictionary.sh sync            마지막으로 주고받은 뒤 이 Mac에서 바뀐 것은 올리고, 아니면 받는다 (앱의 "동기화" 단추)
 #   scripts/sync-dictionary.sh diff            서버와 이 Mac의 차이를 본다
+#   scripts/sync-dictionary.sh raw <폴더>      서버와 이 Mac의 원문을 폴더에 담는다 (앱의 "원문 보기")
 #   scripts/sync-dictionary.sh url             키·시크릿이 든 받기 전용 주소를 출력한다 (| pbcopy 로 복사)
 #
 # 사전과 다듬기 지시마다 마지막으로 주고받은 판을 기억해 두고, 그 뒤 반대쪽이 바뀌었으면 덮어쓰지 않고 멈춘다(끝 상태 3).
@@ -232,12 +233,24 @@ show_diff() {
   fi
 }
 
+# 원문을 dictionary.server, dictionary.local, style.server, style.local 로 담는다. 없는 것은 파일을 만들지 않는다.
+save_raw() {
+  [ -d "${1:-}" ] || die "원문을 담을 폴더를 주세요: $0 raw <폴더>"
+  load
+  if fetch; then cp "$TMP/body" "$1/dictionary.server"; fi
+  if [ -f "$DICT" ]; then cp "$DICT" "$1/dictionary.local"; fi
+  if fetch_style; then cp "$TMP/style.remote" "$1/style.server"; fi
+  local_style
+  if [ -f "$TMP/style.local" ]; then cp "$TMP/style.local" "$1/style.local"; fi
+}
+
 case "${1:-}" in
   setup) setup ;;
   pull) load; pull_dictionary "${2:-}"; pull_style "${2:-}" ;;
   push) load; push_dictionary "${2:-}"; push_style "${2:-}" ;;
   sync) load; SYNCING=1; sync_dictionary; sync_style; [ -z "${CONFLICT:-}" ] || exit 3 ;;
   diff) show_diff ;;
+  raw) save_raw "${2:-}" ;;
   url) load; printf '%s/dictionary.csv?key=%s&secret=%s\n' "$URL" "$KEY" "$SECRET" ;;
-  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

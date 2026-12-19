@@ -239,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return menu
     }
 
-    /// 사전과 다듬기 지시 동기화: 서버와 비교, 올리기, 내려받기, 알아서 맞추기
+    /// 사전과 다듬기 지시 동기화: 서버와 비교, 원문 보기, 올리기, 내려받기, 알아서 맞추기
     private func makeSyncMenu() -> NSMenu {
         let menu = NSMenu()
         // 동기화하는 동안 막으려면 자동 켜기를 끈다
@@ -247,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let enabled = !settingsWindow.isSyncing
         for (title, action) in [
             ("서버와 비교…", #selector(syncCompare)),
+            ("원문 보기…", #selector(syncRaw)),
             ("올리기 (이 Mac → 서버)", #selector(syncPush)),
             ("내려받기 (서버 → 이 Mac)", #selector(syncPull)),
             ("알아서 맞추기 (바뀐 쪽을 옮김)", #selector(syncAuto)),
@@ -259,6 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func syncCompare() { settingsWindow.compareWithServer() }
+    @objc private func syncRaw() { settingsWindow.showRaw() }
     @objc private func syncPush() { settingsWindow.runSync(.push) }
     @objc private func syncPull() { settingsWindow.runSync(.pull) }
     @objc private func syncAuto() { settingsWindow.runSync(.sync) }

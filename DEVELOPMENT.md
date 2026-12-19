@@ -47,7 +47,7 @@
 | `HUD.swift` | 화면 아래 상태 창 |
 | `SettingsView.swift`, `AppSettings.swift` | 설정 창과 설정 값 |
 | `APIKeyStore.swift` | Claude API 키를 키체인(`sulsul-claude-api-key`)에 넣고 읽기. 임시 서명이라 앱이 직접 읽으면 허용 창이 뜨므로 `/usr/bin/security`를 거칩니다 |
-| `SyncScript.swift` | 설정의 동기화 탭과 메뉴바 "사전과 다듬기 지시 동기화". 앱 묶음에 넣은 `scripts/sync-dictionary.sh`(sync, push, pull, diff)를 실행합니다. 주소 나누기는 `SulsulCore/SyncLink.swift`, diff 출력 나누기는 `SulsulCore/SyncDiff.swift` |
+| `SyncScript.swift` | 설정의 동기화 탭과 메뉴바 "사전과 다듬기 지시 동기화". 앱 묶음에 넣은 `scripts/sync-dictionary.sh`(sync, push, pull, diff, raw)를 실행합니다. 원문 보기 화면은 `RawTextSheet.swift`. 주소 나누기는 `SulsulCore/SyncLink.swift`, diff 출력 나누기는 `SulsulCore/SyncDiff.swift` |
 | `LoginItem.swift` | "로그인할 때 술술 실행" |
 | `SelfTest.swift` | 마이크와 화면 없이 확인하는 명령줄 모드 |
 

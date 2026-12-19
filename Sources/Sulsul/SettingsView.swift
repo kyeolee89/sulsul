@@ -60,6 +60,8 @@ final class SettingsViewModel: ObservableObject {
     @Published var syncDiff: SyncDiff?
     @Published var syncDiffDate: Date?
     @Published var syncDiffProblem: String?
+    /// 원문 보기에 띄운 글. 닫으면 nil
+    @Published var rawTexts: RawTexts?
     /// 메뉴바에서 한 동기화의 결과를 알린다(술술 상태 창)
     var announce: (_ text: String, _ isError: Bool) -> Void = { _, _ in }
     /// 멈췄을 때 무엇이 다른지 보이려고 동기화 탭을 연다
@@ -281,6 +283,23 @@ final class SettingsViewModel: ObservableObject {
                     syncDiffProblem = (["비교하지 못했습니다."] + result.problems).joined(separator: "\n")
                 }
                 syncDiffDate = Date()
+            }
+            isSyncing = false
+        }
+    }
+
+    /// 서버와 이 Mac 의 사전, 다듬기 지시를 그대로 나란히 보인다
+    func showRaw() {
+        guard !isSyncing else { return }
+        isSyncing = true
+        Task {
+            if await saveLinkIfChanged() {
+                flushDictionary()
+                let raw = await SyncScript.raw()
+                rawTexts = raw.texts
+                if raw.texts == nil {
+                    syncMessage = (["원문을 받지 못했습니다."] + raw.result.problems).joined(separator: "\n")
+                }
             }
             isSyncing = false
         }
@@ -667,6 +686,8 @@ private struct SyncTab: View {
             Section {
                 HStack {
                     Button("서버와 비교") { model.compareWithServer() }
+                    Button("원문 보기") { model.showRaw() }
+                        .help("서버와 이 Mac 의 사전, 다듬기 지시를 그대로 나란히 봅니다")
                     Button("올리기") { model.sync(.push) }
                         .help("이 Mac 의 사전과 다듬기 지시를 서버에 올립니다")
                     Button("내려받기") { model.sync(.pull) }
@@ -745,6 +766,7 @@ private struct SyncTab: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(item: $model.rawTexts) { RawTextSheet(texts: $0) }
     }
 }
 
@@ -957,6 +979,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func compareWithServer() {
         show(tab: .sync)
         model.compareWithServer()
+    }
+
+    /// 메뉴바에서 고른 "원문 보기"
+    func showRaw() {
+        show(tab: .sync)
+        model.showRaw()
     }
 
     var isSyncing: Bool { model.isSyncing }

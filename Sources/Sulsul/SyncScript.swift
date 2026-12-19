@@ -73,6 +73,27 @@ enum SyncScript {
         await run(["diff"])
     }
 
+    /// 서버와 이 Mac 의 사전, 다듬기 지시 원문(아무것도 바꾸지 않는다). 받지 못했으면 nil 과 까닭
+    static func raw() async -> (texts: RawTexts?, result: Result) {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent("sulsul-raw-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: directory) }
+        do {
+            try files.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            return (nil, Result(status: 1, output: [], problems: ["임시 폴더를 만들지 못했습니다: \(error.localizedDescription)"]))
+        }
+        let result = await run(["raw", directory.path])
+        guard result.succeeded else { return (nil, result) }
+        let text = { (name: String) in
+            (try? Data(contentsOf: directory.appendingPathComponent(name))).map { String(decoding: $0, as: UTF8.self) }
+        }
+        return (RawTexts(pairs: [
+            RawPair(title: "사전", server: text("dictionary.server"), local: text("dictionary.local")),
+            RawPair(title: "다듬기 지시", server: text("style.server"), local: text("style.local"), localNote: "이 Mac 은 기본 다듬기 지시를 씁니다"),
+        ]), result)
+    }
+
     /// 마지막으로 서버와 주고받은 때. 스크립트가 남기는 기록 파일의 수정 시각이다.
     static func lastSync() -> Date? {
         let directory = ProcessInfo.processInfo.environment["SULSUL_SUPPORT_DIR"].map { URL(fileURLWithPath: $0) }
