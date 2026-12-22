@@ -467,6 +467,14 @@ final class DictationController {
             hud.updateLevel(0.7)
             hud.updateTranscript("내일 회의는 네 시로 옮기는 걸로 하고 참석자한테 메일 좀 보내줘야 될 것 같아")
             try? await Task.sleep(for: .seconds(3))
+            // 길게 말할 때: 창이 위로 늘어나고, 화면보다 길어져도 끝부분이 보여야 한다.
+            var long = ""
+            for number in 1...80 {
+                long += "\(number)번째 문장인데 회의 시간을 옮기고 참석자한테 메일도 보내 달라고 했어. "
+                hud.updateTranscript(long)
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            try? await Task.sleep(for: .seconds(2))
             hud.setBase(.processing)
             try? await Task.sleep(for: .seconds(3))
             hud.setBase(.hidden)
