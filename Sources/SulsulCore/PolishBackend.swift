@@ -20,26 +20,28 @@ public enum PolishProvider: String, CaseIterable, Identifiable, Sendable {
 /// 다듬는 방법과 거기에 필요한 것. 앱과 `--selftest`가 함께 쓴다.
 /// 고른 방법이 실패해도 다른 방법으로 넘어가지 않는다(API는 따로 요금이 나간다).
 public enum PolishBackend: Sendable {
-    /// - Parameter configDirectories: 써 볼 로그인의 설정 폴더를 순서대로(`ClaudeAccounts.order`).
-    case claudeCode(configDirectories: [String])
+    /// - Parameters:
+    ///   - configDirectories: 써 볼 로그인의 설정 폴더를 순서대로(`ClaudeAccounts.order`).
+    ///   - model: Claude Code의 모델 별칭. 버전은 Claude Code가 최신으로 고른다.
+    case claudeCode(configDirectories: [String], model: PolishModel)
     /// 키가 비어 있어도 된다. 그때는 다듬을 때 `PolishError.invalidAPIKey`로 알린다.
-    case api(key: String)
+    case api(key: String, model: ClaudeModel)
 
     /// 다듬기 한 번을 준비한다. 녹음을 시작할 때 부르면 말하는 동안 준비가 끝난다.
     /// - Parameters:
     ///   - hedged: 주 모델이 늦을 때 빠른 모델을 함께 쓸지.
     ///   - deadline: 기다리는 최대 시간.
     public func makePolishSession(
-        model: PolishModel, systemPrompt: String, hedged: Bool = true, deadline: TimeInterval = PolishTiming.deadline
+        systemPrompt: String, hedged: Bool = true, deadline: TimeInterval = PolishTiming.deadline
     ) -> PolishSession {
         switch self {
-        case .claudeCode(let directories):
+        case .claudeCode(let directories, let model):
             return ClaudeCode.makePolishSession(
                 model: model, configDirectories: directories, systemPrompt: systemPrompt, hedged: hedged, deadline: deadline
             )
-        case .api(let key):
+        case .api(let key, let model):
             return ClaudeAPI.makePolishSession(
-                client: ClaudeAPIClient(apiKey: key), model: model.apiModel, systemPrompt: systemPrompt,
+                client: ClaudeAPIClient(apiKey: key), model: model, systemPrompt: systemPrompt,
                 hedged: hedged, deadline: deadline
             )
         }
@@ -56,12 +58,12 @@ public enum PolishBackend: Sendable {
 }
 
 extension PolishModel {
-    /// API 키로 다듬을 때 쓰는 모델. Claude Code의 별칭과 달리 새 모델이 나와도 저절로 바뀌지 않으므로 여기서 올린다.
-    public var apiModel: ClaudeModel {
+    /// API 키로 다듬을 때 이 계열에서 쓰는 모델. 설정에서 모델을 고르기 전까지만 쓴다.
+    public var apiModelID: String {
         switch self {
-        case .opus: return ClaudeModel(id: ClaudeAPI.defaultModelID, displayName: "Claude Opus 5.5", efforts: ClaudeModel.effortLevels)
-        case .sonnet: return ClaudeModel(id: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5", efforts: ClaudeModel.effortLevels)
-        case .haiku: return ClaudeAPI.fastModel
+        case .opus: return ClaudeAPI.defaultModelID
+        case .sonnet: return "claude-sonnet-5-6"
+        case .haiku: return ClaudeAPI.fastModel.id
         }
     }
 }

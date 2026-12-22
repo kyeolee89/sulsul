@@ -426,7 +426,6 @@ final class DictationController {
             Task { await settings.loadAPIKey() }
         }
         return settings.polishBackend.makePolishSession(
-            model: settings.model,
             systemPrompt: PromptBuilder.systemPrompt(PolishContext(
                 appName: appName,
                 dictionary: dictionary,

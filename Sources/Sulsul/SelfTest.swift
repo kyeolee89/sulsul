@@ -10,12 +10,13 @@ import os
 ///     Sulsul --selftest replace <글 파일>             사전 치환으로 바뀌는 곳만 집계
 ///     Sulsul --selftest mic [--rounds 5] [--hold 0.1]  마이크를 켰다 꺼 보고 걸리는 시간만 잼(소리는 버림)
 ///     Sulsul --selftest login-item status|on|off     "로그인할 때 술술 실행"을 보거나 바꿈
+///     Sulsul --selftest models                        API 키로 쓸 수 있는 모델 목록(설정의 "모델 목록 새로 받기"와 같다. 저장하지 않음)
 ///     Sulsul --selftest logins                        이 Mac에서 찾은 Claude 로그인과, 다듬을 때 써 볼 순서
 ///     Sulsul --selftest sync status|run|diff|setup    설정의 동기화 탭과 같은 길로 동기화한다. run 은 "알아서 맞추기",
 ///                                                     diff 는 "서버와 비교"(덩어리마다 요약). setup 은 주소를 표준 입력으로 받는다. 주소는 출력하지 않는다
 ///
 /// 모델, Claude 설정 폴더, 스타일 지시, 인식 언어, 사전은 앱에 저장된 것을 쓴다. 바꿔서 확인하려면
-/// `--model opus|sonnet|haiku`, `--config-dir <경로(여러 개면 ;로 나눔)>`, `--style <지시>`, `--locale <언어>`, `--dictionary <CSV 파일>`을 준다.
+/// `--model opus|sonnet|haiku`(API 키로 다듬을 때는 `claude-opus-5-6` 같은 ID도), `--config-dir <경로(여러 개면 ;로 나눔)>`, `--style <지시>`, `--locale <언어>`, `--dictionary <CSV 파일>`을 준다.
 /// `--provider subscription|api`로 다듬는 방법을 바꿔 확인한다. API 키는 앱에 저장된 것을 쓰고, 다른 키를 쓰려면
 /// 환경 변수 `SULSUL_API_KEY`로 준다(명령줄 인자로는 받지 않는다). 키는 결과에 넣지 않는다.
 /// `--out <파일>`을 주면 결과 JSON을 그 파일에도 쓴다.
@@ -44,7 +45,7 @@ enum SelfTest {
             index += 1
         }
 
-        guard let mode = positional.first, ["mic", "logins"].contains(mode) || positional.count >= 2 else {
+        guard let mode = positional.first, ["mic", "logins", "models"].contains(mode) || positional.count >= 2 else {
             emit(["error": "사용법: --selftest <transcribe|polish|pipeline|replace> <입력> [옵션], --selftest mic"], options: options)
             return 2
         }
@@ -63,6 +64,8 @@ enum SelfTest {
                 report.merge(try await microphone(options: options)) { $1 }
             case "login-item":
                 report.merge(loginItem(input)) { $1 }
+            case "models":
+                report.merge(try await models()) { $1 }
             case "logins":
                 report.merge(await logins()) { $1 }
             case "sync":
@@ -125,15 +128,9 @@ enum SelfTest {
         await AppSettings.shared.loadAPIKey()
         let saved = await MainActor.run {
             let settings = AppSettings.shared
-            return (model: settings.model, provider: settings.polishProvider, logins: settings.polishLogins,
+            return (model: settings.model, apiModelID: settings.apiModelID, apiModels: settings.apiModels,
+                    provider: settings.polishProvider, logins: settings.polishLogins,
                     key: settings.apiKey, style: settings.styleInstructions)
-        }
-        var model = saved.model
-        if let name = options["model"] {
-            guard let chosen = PolishModel(rawValue: name) else {
-                return ["error": "알 수 없는 모델: \(name) (opus, sonnet, haiku 중 하나)"]
-            }
-            model = chosen
         }
         let usesAPI: Bool
         switch options["provider"] {
@@ -142,14 +139,25 @@ enum SelfTest {
         case "api": usesAPI = true
         case let name?: return ["error": "알 수 없는 다듬는 방법: \(name) (subscription, api 중 하나)"]
         }
+        var alias = saved.model
+        var apiModelID = saved.apiModelID
+        if let name = options["model"] {
+            if let chosen = PolishModel(rawValue: name) {
+                alias = chosen
+                apiModelID = chosen.apiModelID
+            } else if usesAPI, name.hasPrefix("claude-") {
+                apiModelID = name
+            } else {
+                return ["error": "알 수 없는 모델: \(name) (opus, sonnet, haiku 중 하나. API 키로 다듬을 때는 claude-로 시작하는 모델 ID도)"]
+            }
+        }
         let backend: PolishBackend = usesAPI
-            ? .api(key: saved.key)
-            : .claudeCode(configDirectories: options["config-dir"].map { ClaudeAccounts(setting: $0).directories } ?? saved.logins)
+            ? .api(key: saved.key, model: ModelChoice.model(id: apiModelID, in: saved.apiModels))
+            : .claudeCode(configDirectories: options["config-dir"].map { ClaudeAccounts(setting: $0).directories } ?? saved.logins, model: alias)
         let dictionary = dictionary(options)
         // --no-hedge: 주 모델만 쓴다. 그 모델을 쓸 수 있는 계정인지 볼 때 쓰며, 느리더라도 답을 끝까지 기다린다.
         let hedged = !flags.contains("no-hedge")
         let session = backend.makePolishSession(
-            model: model,
             systemPrompt: PromptBuilder.systemPrompt(PolishContext(
                 appName: options["app"],
                 dictionary: dictionary,
@@ -165,7 +173,7 @@ enum SelfTest {
         var report: [String: Any] = [
             "polish_input": outcome.input,
             "polish_provider": usesAPI ? "api" : "subscription",
-            "polish_model": usesAPI ? model.apiModel.id : model.rawValue,
+            "polish_model": usesAPI ? apiModelID : alias.rawValue,
             "final": outcome.text,
         ]
         if let result = outcome.result {
@@ -189,6 +197,18 @@ enum SelfTest {
             }
         }
         return report
+    }
+
+    /// API 키로 쓸 수 있는 모델. 계열마다 최신인 것과, 모델마다 받는 생각 수준을 함께 낸다.
+    private static func models() async throws -> [String: Any] {
+        await AppSettings.shared.loadAPIKey()
+        let (key, selected) = await MainActor.run { (AppSettings.shared.apiKey, AppSettings.shared.apiModelID) }
+        let models = try await ClaudeAPIClient(apiKey: key).listModels()
+        return [
+            "selected": selected,
+            "newer": ModelChoice.newer(than: selected, in: models)?.id ?? "",
+            "models": models.map { ["id": $0.id, "label": ModelChoice.label($0, in: models), "efforts": $0.efforts] as [String: Any] },
+        ]
     }
 
     /// 글 묶음(한 줄에 하나, 또는 문자열 JSON 배열)에 사전 치환을 적용해 무엇이 바뀌는지 센다.

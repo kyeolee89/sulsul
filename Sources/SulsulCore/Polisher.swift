@@ -1,6 +1,6 @@
 import Foundation
 
-/// 다듬는 데 쓰는 Claude 모델. 값은 Claude Code의 모델 별칭이다. API 키로 다듬을 때 쓰는 모델은 `apiModel`이다.
+/// 구독으로 다듬을 때 쓰는 Claude 모델. 값은 Claude Code의 모델 별칭이다. API 키로 다듬을 때는 Models API에서 받은 모델을 쓴다(`ModelChoice`).
 public enum PolishModel: String, CaseIterable, Identifiable, Sendable {
     case opus
     case sonnet

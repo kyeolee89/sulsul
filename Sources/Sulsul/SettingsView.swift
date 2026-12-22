@@ -49,6 +49,9 @@ final class SettingsViewModel: ObservableObject {
     @Published var apiKeyDraft = ""
     @Published var apiKeyMessage: String?
     @Published var isCheckingAPIKey = false
+    /// "모델 목록 새로 받기"의 결과.
+    @Published var modelMessage: String?
+    @Published var isLoadingModels = false
     /// 사전·다듬기 동기화 주소 입력란. 키체인에 저장된 주소를 불러와 둔다(가려서 보인다).
     @Published var syncLink = ""
     @Published var isSyncing = false
@@ -93,9 +96,13 @@ final class SettingsViewModel: ObservableObject {
         launchAtLoginMessage = nil
         logins = ClaudeLogins.choices(selected: controller.settings.selectedLogin)
         apiKeyMessage = nil
+        modelMessage = nil
         refreshPermissions()
         loadSyncLink()
-        Task { await controller.settings.loadAPIKey() }
+        Task {
+            await controller.settings.loadAPIKey()
+            await refreshModelsQuietly()
+        }
         Task {
             let supported = await SpeechEngine.supportedLocaleIdentifiers()
             if !supported.isEmpty {
@@ -400,13 +407,13 @@ final class SettingsViewModel: ObservableObject {
         let settings = controller.settings
         Task {
             defer { isCheckingAPIKey = false }
-            let model = settings.model.apiModel
+            var models: [ClaudeModel] = []
             var problem: String?
             do {
-                // 모델 정보 조회는 요금이 나가지 않는다.
-                _ = try await ClaudeAPIClient(apiKey: key).retrieveModel(model.id)
+                // 모델 목록 조회는 요금이 나가지 않는다.
+                models = try await ClaudeAPIClient(apiKey: key).listModels()
             } catch {
-                let reason = [error.localizedDescription, (error as? LocalizedError)?.failureReason].compactMap { $0 }.joined(separator: ": ")
+                let reason = Self.reason(error)
                 if case PolishError.invalidAPIKey = error {
                     apiKeyMessage = "저장하지 않았습니다. Claude가 이 키를 받지 않습니다. (\(reason))"
                     return
@@ -418,6 +425,7 @@ final class SettingsViewModel: ObservableObject {
                 return
             }
             apiKeyDraft = ""
+            if !models.isEmpty { settings.updateAPIModels(models) }
             apiKeyMessage = problem.map { "저장했지만 확인하지 못했습니다. (\($0))" }
                 ?? "키를 확인하고 저장했습니다. 실제로 다듬어지는지는 아래 \"다듬기 확인\"으로 볼 수 있습니다."
         }
@@ -430,6 +438,47 @@ final class SettingsViewModel: ObservableObject {
             apiKeyMessage = await controller.settings.deleteAPIKey() ? "키를 지웠습니다." : "키를 지우지 못했습니다."
             isCheckingAPIKey = false
         }
+    }
+
+    // MARK: 모델 목록
+
+    /// "모델 목록 새로 받기". 결과를 글로 알린다.
+    func reloadModels() {
+        guard !isLoadingModels else { return }
+        isLoadingModels = true
+        modelMessage = nil
+        Task {
+            defer { isLoadingModels = false }
+            do {
+                try await fetchModels()
+                modelMessage = "쓸 수 있는 모델 \(controller.settings.apiModels.count)개를 받았습니다."
+            } catch {
+                modelMessage = "모델 목록을 받지 못했습니다. (\(Self.reason(error)))"
+            }
+        }
+    }
+
+    /// 설정 창을 열 때 새 모델이 나왔는지 조용히 확인한다. 받지 못하면 전에 받은 목록을 그대로 쓴다.
+    func refreshModelsQuietly() async {
+        guard controller.settings.polishProvider == .apiKey, !controller.settings.apiKey.isEmpty else { return }
+        do {
+            try await fetchModels()
+        } catch {
+            Log.info("모델 목록을 새로 받지 못함: \(Self.reason(error))")
+        }
+    }
+
+    private func fetchModels() async throws {
+        let settings = controller.settings
+        let key = settings.apiKey
+        let models = try await ClaudeAPIClient(apiKey: key).listModels()
+        // 받는 사이 키를 바꿨으면 그 키로 받은 목록을 덮어쓰지 않는다.
+        guard key == settings.apiKey, !models.isEmpty else { return }
+        settings.updateAPIModels(models)
+    }
+
+    private static func reason(_ error: Error) -> String {
+        [error.localizedDescription, (error as? LocalizedError)?.failureReason].compactMap { $0 }.joined(separator: ": ")
     }
 
     // MARK: 다듬기 확인
@@ -510,6 +559,7 @@ private struct GeneralTab: View {
                         Text(provider.displayName).tag(provider)
                     }
                 }
+                .onChange(of: settings.polishProvider) { Task { await model.refreshModelsQuietly() } }
                 switch settings.polishProvider {
                 case .subscription:
                     Picker("Claude 계정", selection: Binding(
@@ -521,13 +571,17 @@ private struct GeneralTab: View {
                         }
                     }
                     Toggle("한도에 걸리면 다른 계정으로 자동 전환", isOn: $settings.claudeAccountFallback)
+                    Picker(selection: $settings.model) {
+                        ForEach(PolishModel.allCases) { model in
+                            Text(model.displayName).tag(model)
+                        }
+                    } label: {
+                        Text("모델")
+                        Text("버전은 이 Mac의 Claude Code가 아는 최신으로 정해집니다.")
+                    }
                 case .apiKey:
                     apiKeyFields
-                }
-                Picker("모델", selection: $settings.model) {
-                    ForEach(PolishModel.allCases) { model in
-                        Text(model.displayName).tag(model)
-                    }
+                    apiModelFields
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -638,6 +692,43 @@ private struct GeneralTab: View {
             Text("키는 platform.claude.com 에서 만들고, 이 Mac의 키체인에만 저장합니다. 구독과 별개로 쓴 만큼 API 요금이 나가며, 실패해도 구독으로 넘어가지 않습니다.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// API 키로 다듬을 때 쓸 모델. 목록은 Models API에서 받는다.
+    private var apiModelFields: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("모델", selection: $settings.apiModelID) {
+                if !settings.apiModels.contains(where: { $0.id == settings.apiModelID }) {
+                    Text(ModelChoice.model(id: settings.apiModelID, in: []).displayName).tag(settings.apiModelID)
+                }
+                ForEach(settings.apiModels) { item in
+                    Text(ModelChoice.label(item, in: settings.apiModels)).tag(item.id)
+                }
+            }
+            if let newer = ModelChoice.newer(than: settings.apiModelID, in: settings.apiModels) {
+                HStack {
+                    Text("새 버전이 있습니다: \(newer.displayName)")
+                        .foregroundStyle(.orange)
+                    Button("새 버전으로 바꾸기") { settings.apiModelID = newer.id }
+                        .controlSize(.small)
+                }
+                .font(.callout)
+            }
+            HStack {
+                Button("모델 목록 새로 받기") { model.reloadModels() }
+                    .disabled(settings.apiKey.isEmpty || model.isLoadingModels)
+                if model.isLoadingModels {
+                    ProgressView().controlSize(.small)
+                }
+                if let message = model.modelMessage {
+                    Text(message)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }

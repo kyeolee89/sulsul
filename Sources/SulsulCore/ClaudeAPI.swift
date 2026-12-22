@@ -275,7 +275,7 @@ public enum ClaudeAPI {
     /// 고른 모델이 늦을 때 함께 달리게 하는 빠른 모델.
     public static let fastModel = ClaudeModel(id: "claude-haiku-5-5", displayName: "Claude Haiku 5.5", efforts: ClaudeModel.effortLevels)
     /// 모델을 고르기 전에 쓰는 모델. 목록을 받으면 그 목록에 있는 것으로 바꾼다.
-    public static let defaultModelID = "claude-opus-5-5"
+    public static let defaultModelID = "claude-opus-5-6"
 
     /// 다듬기 한 번을 준비한다. 녹음을 시작할 때 부르면 말하는 동안 연결이 열린다.
     /// - Parameters:

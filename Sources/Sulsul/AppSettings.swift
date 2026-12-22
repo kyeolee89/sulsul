@@ -14,6 +14,8 @@ final class AppSettings: ObservableObject {
         static let polishEnabled = "polishEnabled"
         static let provider = "polishProvider"
         static let model = "model"
+        static let apiModelID = "apiModelID"
+        static let apiModels = "apiModels"
         static let style = "styleInstructions"
         static let previousStyle = "styleInstructionsPrevious"
         static let configDirectory = "claudeConfigDirectory"
@@ -42,8 +44,17 @@ final class AppSettings: ObservableObject {
     }
     /// 키체인에서 읽어 둔 Claude API 키. 없으면 빈 문자열이다. 키체인 밖에는 저장하지 않고 로그에도 남기지 않는다.
     @Published private(set) var apiKey = ""
+    /// 구독으로 다듬을 때 쓰는 모델의 별칭.
     @Published var model: PolishModel {
         didSet { defaults.set(model.rawValue, forKey: Key.model) }
+    }
+    /// API 키로 다듬을 때 쓰는 모델의 ID. 고른 적이 없으면 `model`에 맞는 것을 쓴다.
+    @Published var apiModelID: String {
+        didSet { defaults.set(apiModelID, forKey: Key.apiModelID) }
+    }
+    /// 마지막으로 Models API에서 받아 온 모델 목록.
+    @Published private(set) var apiModels: [ClaudeModel] {
+        didSet { defaults.set(try? JSONEncoder().encode(apiModels), forKey: Key.apiModels) }
     }
     /// 설정 창에서는 "저장"을 눌러야 바뀐다. `saveStyleInstructions`로만 바꾼다.
     @Published private(set) var styleInstructions: String {
@@ -77,7 +88,10 @@ final class AppSettings: ObservableObject {
         localeIdentifier = defaults.string(forKey: Key.locale) ?? "ko_KR"
         polishEnabled = defaults.object(forKey: Key.polishEnabled) as? Bool ?? true
         polishProvider = defaults.string(forKey: Key.provider).flatMap(PolishProvider.init(rawValue:)) ?? .subscription
-        model = defaults.string(forKey: Key.model).flatMap(PolishModel.init(rawValue:)) ?? .opus
+        let model = defaults.string(forKey: Key.model).flatMap(PolishModel.init(rawValue:)) ?? .opus
+        self.model = model
+        apiModelID = defaults.string(forKey: Key.apiModelID) ?? model.apiModelID
+        apiModels = defaults.data(forKey: Key.apiModels).flatMap { try? JSONDecoder().decode([ClaudeModel].self, from: $0) } ?? []
         styleInstructions = defaults.string(forKey: Key.style) ?? PromptBuilder.defaultStyleInstructions
         previousStyleInstructions = defaults.string(forKey: Key.previousStyle)
         claudeConfigDirectory = defaults.string(forKey: Key.configDirectory) ?? ""
@@ -121,9 +135,16 @@ final class AppSettings: ObservableObject {
     /// 지금 고른 다듬는 방법과 거기에 필요한 것.
     var polishBackend: PolishBackend {
         switch polishProvider {
-        case .subscription: return .claudeCode(configDirectories: polishLogins)
-        case .apiKey: return .api(key: apiKey)
+        case .subscription: return .claudeCode(configDirectories: polishLogins, model: model)
+        case .apiKey: return .api(key: apiKey, model: ModelChoice.model(id: apiModelID, in: apiModels))
         }
+    }
+
+    /// 새로 받은 모델 목록을 저장한다. 고른 모델이 목록에서 빠졌으면 같은 계열의 최신으로 바꾼다.
+    func updateAPIModels(_ models: [ClaudeModel]) {
+        apiModels = models.filter { $0.id.hasPrefix("claude-") }
+        let selection = ModelChoice.selection(apiModelID, in: apiModels)
+        if selection != apiModelID { apiModelID = selection }
     }
 
     /// 키체인의 API 키를 읽어 둔다. 앱을 켤 때와 설정 창을 열 때 부른다.

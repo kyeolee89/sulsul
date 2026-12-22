@@ -237,7 +237,7 @@ struct ClaudeAPITests {
 
     @Test("키를 넣지 않고 API로 다듬으면 받아쓴 글을 그대로 넣고 까닭을 알린다")
     func backendWithoutKey() async {
-        let session = PolishBackend.api(key: "").makePolishSession(model: .opus, systemPrompt: "규칙")
+        let session = PolishBackend.api(key: "", model: opus).makePolishSession(systemPrompt: "규칙")
         let outcome = await PolishPipeline.run("어 안녕", dictionary: UserDictionary(), session: session)
         #expect(outcome.text == "어 안녕")
         #expect(!outcome.polished)
@@ -246,8 +246,8 @@ struct ClaudeAPITests {
 
     @Test("설정의 모델마다 API 모델이 있고 모두 낮은 생각 수준을 받는다")
     func mapsModels() {
-        #expect(PolishModel.allCases.map(\.apiModel.id) == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"])
-        #expect(PolishModel.allCases.allSatisfy { $0.apiModel.supportsLowEffort })
+        #expect(PolishModel.allCases.map(\.apiModelID) == ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"])
+        #expect(PolishModel.allCases.allSatisfy { ModelChoice.model(id: $0.apiModelID, in: []).supportsLowEffort })
     }
 
     @Test("키에 쓸 수 없는 글자가 섞이면 받지 않는다(키체인 명령에 그대로 들어간다)")

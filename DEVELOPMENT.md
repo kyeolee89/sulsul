@@ -34,6 +34,7 @@
 | `Polisher.swift` | 다듬기 모델, 결과, 오류, 다듬기 한 번을 나타내는 `PolishSession` |
 | `PolishBackend.swift` | 다듬는 방법(구독, API 키) 고르기와 API 키로 쓸 모델 이름. 새 모델이 나오면 여기서 올립니다 |
 | `ClaudeAPI.swift` | Claude API 호출. iPhone 앱(sulsul-ios)의 같은 파일에서 가져왔습니다 |
+| `ModelChoice.swift` | API 키로 쓸 모델 고르기: 계열마다 최신 찾기, 새 버전 권하기, 목록에서 빠진 모델 바꾸기. iPhone 앱의 것과 같은 파일이고 Android 판(`ModelChoice.kt`)도 규칙이 같습니다 |
 | `ClaudeCodeSession.swift`, `HedgedSession.swift` | `claude -p` 호출과, 느릴 때 빠른 모델을 함께 쓰고 제한 시간을 지키는 장치 |
 | `ClaudeAccounts.swift` | Claude 로그인 찾기, 써 볼 순서, 한도에 걸린 로그인 건너뛰기와 다음 로그인으로 넘어가기 |
 | `Transcription.swift` | SpeechAnalyzer 준비와 받아쓰기 세션 |
@@ -69,13 +70,14 @@ $BIN --selftest pipeline 음성.aiff                # 받아쓰기부터 다듬�
 $BIN --selftest replace 글.txt                   # 사전 치환으로 바뀌는 곳만 집계
 $BIN --selftest mic                              # 마이크를 켰다 꺼 보고 걸리는 시간만 잼(소리는 버림)
 $BIN --selftest login-item status                # "로그인할 때 술술 실행"을 보거나 바꿈: status, on, off
+$BIN --selftest models                           # API 키로 쓸 수 있는 모델 목록과, 고른 모델보다 새 버전이 있는지
 $BIN --selftest logins                           # 이 Mac에서 찾은 Claude 로그인과, 다듬을 때 써 볼 순서
 $BIN --selftest sync status                      # 사전과 다듬기 지시 동기화: status(설정 여부), run(동기화 탭의 "알아서 맞추기"), diff("서버와 비교" 요약), setup(주소를 표준 입력으로)
 ```
 
 | 옵션 | 뜻 |
 |---|---|
-| `--model opus\|sonnet\|haiku`, `--config-dir <경로>`, `--style <지시>`, `--locale <언어>` | 저장된 설정 대신 이 값으로 확인. `--config-dir`에 `;`로 나눠 여러 개를 주면 그 순서대로 넘어갑니다(결과의 `polish_account`가 몇 번째를 썼는지) |
+| `--model opus\|sonnet\|haiku`(API 키로 다듬을 때는 `claude-opus-5-6` 같은 모델 ID도), `--config-dir <경로>`, `--style <지시>`, `--locale <언어>` | 저장된 설정 대신 이 값으로 확인. `--config-dir`에 `;`로 나눠 여러 개를 주면 그 순서대로 넘어갑니다(결과의 `polish_account`가 몇 번째를 썼는지) |
 | `--provider subscription\|api` | 저장된 다듬는 방법 대신 이것으로 확인. API 키는 앱에 저장된 것을 쓰고, 다른 키로 확인하려면 환경 변수 `SULSUL_API_KEY`로 줍니다 |
 | `--dictionary <CSV 파일>` | 앱의 사전 대신 이 파일로 확인. 사전 초안을 시험할 때 씁니다 |
 | `--app <앱 이름>` | 그 앱에서 입력하는 것으로 치고 다듬기. 앱별 스타일 지시를 확인할 때 씁니다 |
