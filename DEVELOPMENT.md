@@ -91,7 +91,7 @@ $BIN --selftest sync status                      # 사전과 다듬기 지시 �
 ```sh
 open /Applications/Sulsul.app --args --show-settings dictionary   # 설정 창을 바로 엶: general, dictionary, permissions
 open -g /Applications/Sulsul.app --args --show-settings general --behind   # 앞으로 가져오지 않고 다른 창 뒤에 엶(캡처용)
-open /Applications/Sulsul.app --args --demo-hud                   # 상태 창의 세 가지 모습을 차례로 보여 줌
+open /Applications/Sulsul.app --args --demo-hud                   # 상태 창의 세 가지 모습과, 긴 글에서 위로 늘어나는 모습을 차례로 보여 줌
 open --env SULSUL_DEBUG_KEYS=1 /Applications/Sulsul.app          # 어떤 키 이벤트가 오는지 로그에 남김(키 값은 남기지 않음)
 ```
 

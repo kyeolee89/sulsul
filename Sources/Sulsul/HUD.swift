@@ -35,10 +35,7 @@ final class HUDController {
     private var recordingTimer: Timer?
 
     private static let recordingDelay: TimeInterval = 0.2
-    /// 세 줄에 들어가는 글자 수보다 넉넉한 값.
-    private static let visibleCharacters = 240
-
-    private static let panelSize = NSSize(width: 620, height: 150)
+    private static let panelWidth: CGFloat = 620
 
     /// 평소 상태를 정한다. 잠깐 띄운 안내가 있으면 녹음을 시작할 때만 그것을 밀어낸다.
     ///
@@ -75,9 +72,9 @@ final class HUDController {
         model.listeningHint = hint
     }
 
-    /// 지금까지 받아쓴 글. 창에는 끝의 세 줄만 보이므로 끝부분만 넘긴다. 길게 말해도 그리는 비용이 늘지 않는다.
+    /// 지금까지 받아쓴 글. 줄이지 않고 다 보여 준다. 길어지면 상태 창이 위로 늘어난다.
     func updateTranscript(_ text: String) {
-        model.transcript = text.count > Self.visibleCharacters ? "…" + text.suffix(Self.visibleCharacters) : text
+        model.transcript = text
     }
 
     func updateLevel(_ level: Float) {
@@ -122,7 +119,7 @@ final class HUDController {
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(
-            contentRect: NSRect(origin: .zero, size: Self.panelSize),
+            contentRect: NSRect(x: 0, y: 0, width: Self.panelWidth, height: 150),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -136,17 +133,26 @@ final class HUDController {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.contentView = NSHostingView(rootView: HUDView(model: model))
+        let hosting = NSHostingView(rootView: HUDView(model: model))
+        // 창 크기는 position 이 정한다. 글 길이에 맞춰 시스템이 창을 바꾸지 않게 한다.
+        hosting.sizingOptions = []
+        panel.contentView = hosting
         return panel
     }
 
-    /// 마우스가 있는 화면의 아래 가운데.
+    /// 마우스가 있는 화면의 아래 가운데. 글이 길어지면 위로 늘어날 수 있게 창은 화면 높이만큼 잡아 둔다.
+    /// 글이 없는 곳은 투명하고 마우스도 받지 않으므로 뒤에 있는 앱을 가리지 않는다.
     private func position(_ panel: NSPanel) {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return }
-        let origin = NSPoint(x: visible.midX - Self.panelSize.width / 2, y: visible.minY + 6)
-        panel.setFrame(NSRect(origin: origin, size: Self.panelSize), display: true)
+        let frame = NSRect(
+            x: visible.midX - Self.panelWidth / 2,
+            y: visible.minY + 6,
+            width: Self.panelWidth,
+            height: visible.height - 6
+        )
+        panel.setFrame(frame, display: true)
     }
 }
 
@@ -154,8 +160,8 @@ private struct HUDView: View {
     @ObservedObject var model: HUDModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
+        // 아래를 기준으로 놓는다. 화면보다 길어지면 앞부분이 위로 밀려 나가고 방금 한 말은 늘 보인다.
+        Color.clear.overlay(alignment: .bottom) {
             if model.mode != .hidden {
                 content
                     .font(.system(size: 14))
@@ -169,10 +175,9 @@ private struct HUDView: View {
                     )
                     .shadow(color: .black.opacity(0.3), radius: 10, y: 3)
                     .frame(maxWidth: 560)
+                    .padding(.bottom, 14)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .padding(.bottom, 14)
     }
 
     @ViewBuilder
@@ -184,8 +189,6 @@ private struct HUDView: View {
             HStack(alignment: .center, spacing: 10) {
                 LevelMeter(meter: model.meter)
                 Text(model.transcript.isEmpty ? model.listeningHint : model.transcript)
-                    .lineLimit(3)
-                    .truncationMode(.head)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .opacity(model.transcript.isEmpty ? 0.7 : 1)
@@ -202,7 +205,6 @@ private struct HUDView: View {
                 Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
                     .foregroundStyle(isError ? .yellow : .white.opacity(0.8))
                 Text(text)
-                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
