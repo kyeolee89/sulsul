@@ -66,7 +66,7 @@ struct RawTextSheet: View {
 }
 
 /// 고칠 수 없는 글 칸. 수백 줄도 바로 뜨고 글자를 골라 복사할 수 있게 NSTextView 를 쓴다
-private struct RawTextView: NSViewRepresentable {
+struct RawTextView: NSViewRepresentable {
     let text: String
 
     func makeNSView(context: Context) -> NSScrollView {

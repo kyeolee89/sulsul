@@ -93,6 +93,9 @@ public enum PolishTiming {
     public static let hedgeDelay: TimeInterval = 4
     /// 다듬기를 기다리는 최대 시간. 넘기면 받아쓴 글을 그대로 쓴다.
     public static let deadline: TimeInterval = 8
+    /// 최근 결과를 프롬프트로 다듬을 때 기다리는 최대 시간. 이미 넣은 글을 따로 고치는 일이라 더 기다릴 수 있고,
+    /// 순서를 다시 짜는 일은 빠른 모델이 잘 못하므로 넘기지 않고 고른 모델의 답을 기다린다.
+    public static let refineDeadline: TimeInterval = 30
 
     /// 생각 수준(`effort`)에 맞춘 기다림. 높게 고르면 생각이 길어지므로 빠른 모델로 넘어가기 전과 포기하기 전까지 더 기다린다.
     /// nil은 모델 기본값(Claude 5.5 모델은 medium)으로 본다.

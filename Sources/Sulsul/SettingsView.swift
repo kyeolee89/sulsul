@@ -521,6 +521,7 @@ struct SettingsView: View {
 private struct GeneralTab: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var model: SettingsViewModel
+    @State private var showsPrompts = false
 
     var body: some View {
         Form {
@@ -554,6 +555,12 @@ private struct GeneralTab: View {
 
             Section("다듬기") {
                 Toggle("Claude로 다듬기", isOn: $settings.polishEnabled)
+                Button("적용되는 프롬프트 보기…") { showsPrompts = true }
+                    .sheet(isPresented: $showsPrompts) {
+                        PromptSheet(context: PolishContext(
+                            dictionary: DictionaryStore().loadOrEmpty(), styleInstructions: settings.styleInstructions
+                        ))
+                    }
                 Picker("다듬는 방법", selection: $settings.polishProvider) {
                     ForEach(PolishProvider.allCases) { provider in
                         Text(provider.displayName).tag(provider)

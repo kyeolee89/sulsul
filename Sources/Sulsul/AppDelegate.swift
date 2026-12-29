@@ -145,14 +145,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let copyLast = addItem("마지막 결과 복사", to: menu, action: #selector(copyHistoryItem(_:)))
         copyLast.representedObject = controller.history.first?.text
         copyLast.isEnabled = !controller.history.isEmpty
+        if let last = controller.history.first {
+            addItem("마지막 결과를 프롬프트로 다듬어 복사", to: menu, action: #selector(refineHistoryItem(_:))).representedObject = last.text
+        }
 
         if controller.history.count > 1 {
             let recent = NSMenuItem(title: "최근 결과", action: nil, keyEquivalent: "")
             let submenu = NSMenu()
             for item in controller.history {
                 let title = item.text.count > 44 ? String(item.text.prefix(44)) + "…" : item.text
-                addItem(title.replacingOccurrences(of: "\n", with: " "), to: submenu, action: #selector(copyHistoryItem(_:)))
-                    .representedObject = item.text
+                let entry = NSMenuItem(title: title.replacingOccurrences(of: "\n", with: " "), action: nil, keyEquivalent: "")
+                let choices = NSMenu()
+                addItem("복사", to: choices, action: #selector(copyHistoryItem(_:))).representedObject = item.text
+                addItem("프롬프트로 다듬어 복사", to: choices, action: #selector(refineHistoryItem(_:))).representedObject = item.text
+                entry.submenu = choices
+                submenu.addItem(entry)
             }
             recent.submenu = submenu
             menu.addItem(recent)
@@ -204,6 +211,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func copyHistoryItem(_ sender: NSMenuItem) {
         guard let text = sender.representedObject as? String else { return }
         controller.copyToClipboard(text)
+    }
+
+    @objc private func refineHistoryItem(_ sender: NSMenuItem) {
+        guard let text = sender.representedObject as? String else { return }
+        controller.refineToClipboard(text)
     }
 
     @objc private func clearHistory() {
