@@ -53,6 +53,8 @@ final class DictationController {
     private var pending: [Utterance] = []
     /// 붙여넣기 순서를 말한 순서대로 유지하기 위한 사슬.
     private var pipelineTail: Task<Void, Never>?
+    /// 최근 결과를 프롬프트로 다듬는 중이면 그 세션. 한 번에 하나만 하고, 새로 시키면 앞의 것은 버린다.
+    private var refining: PolishSession?
     /// 최근에 넣은 글. 파일로도 보관해 앱을 다시 켜도 남는다.
     private(set) var history: [HistoryEntry] = []
     private let historyStore = HistoryStore()
@@ -64,7 +66,7 @@ final class DictationController {
 
     var activity: Activity {
         if case .recording = phase { return .recording }
-        return pending.isEmpty ? .idle : .processing
+        return pending.isEmpty && refining == nil ? .idle : .processing
     }
 
     private var hotkeyRetryTimer: Timer?
@@ -128,6 +130,7 @@ final class DictationController {
         for utterance in pending {
             utterance.polishSession?.cancel()
         }
+        refining?.cancel()
     }
 
     /// 손쉬운 사용 권한이 생길 때까지 1초마다 다시 시도한다.
@@ -328,7 +331,7 @@ final class DictationController {
         stateChanged()
     }
 
-    /// 녹음 중인 것과, 받아쓰기를 끝내고 붙여넣기를 기다리는 것을 모두 버린다.
+    /// 녹음 중인 것, 받아쓰기를 끝내고 붙여넣기를 기다리는 것, 프롬프트로 다듬는 것을 모두 버린다.
     private func cancelEverything() {
         let hadWork = activity != .idle
         cancelRecording()
@@ -336,6 +339,8 @@ final class DictationController {
             utterance.polishSession?.cancel()
         }
         pending = []
+        refining?.cancel()
+        refining = nil
         stateChanged()
         if hadWork {
             Log.info("사용자가 취소함")
@@ -418,7 +423,7 @@ final class DictationController {
     }
 
     /// 고른 방법으로 다듬을 준비를 한다: claude 프로세스를 띄우거나 API 서버와 연결해 둔다. 기다리는 시간의 규칙은 `PolishTiming`에 있다.
-    private func makePolishSession(appName: String?, dictionary: UserDictionary) -> PolishSession {
+    private func makePolishSession(appName: String?, dictionary: UserDictionary, mode: PolishMode = .speech) -> PolishSession {
         // 사전처럼 다듬기 지시도 다른 기기와 동기화할 수 있어(scripts/sync-dictionary.sh) 쓸 때마다 다시 읽는다.
         settings.reloadStyleInstructions()
         if settings.polishProvider == .apiKey, settings.apiKey.isEmpty {
@@ -430,8 +435,40 @@ final class DictationController {
                 appName: appName,
                 dictionary: dictionary,
                 styleInstructions: settings.styleInstructions
-            ))
+            ), mode: mode),
+            hedged: mode == .speech,
+            deadline: mode == .speech ? PolishTiming.deadline : PolishTiming.refineDeadline
         )
+    }
+
+    // MARK: - 최근 결과를 프롬프트로 다듬기
+
+    /// 최근 결과 하나를 AI에 보낼 요청문으로 다시 정리해 클립보드에 둔다. 다듬지 못하면 클립보드를 건드리지 않는다.
+    func refineToClipboard(_ text: String) {
+        refining?.cancel()
+        let dictionary = dictionaryStore.loadOrEmpty()
+        let session = makePolishSession(appName: nil, dictionary: dictionary, mode: .prompt)
+        refining = session
+        stateChanged()
+        Log.info("프롬프트로 다듬기 시작: \(text.count)자")
+        Task {
+            let outcome = await PolishPipeline.run(text, dictionary: dictionary, session: session)
+            // 그 사이 Esc로 취소했거나 다른 것을 새로 시켰다.
+            guard refining === session else { return }
+            refining = nil
+            log(outcome)
+            if outcome.polished, !outcome.text.isEmpty {
+                if settings.logTranscripts {
+                    Log.info("프롬프트로 다듬은 글: \(outcome.text)")
+                }
+                TextInserter.copy(outcome.text)
+                history = historyStore.add(outcome.text, to: history)
+                hud.flash("프롬프트로 다듬어 클립보드에 복사했습니다 (⌘V)", duration: 3)
+            } else {
+                hud.flash("\(outcome.failure?.summary ?? "남은 내용이 없습니다"). 클립보드는 그대로입니다", isError: true, duration: 3.5)
+            }
+            stateChanged()
+        }
     }
 
     // MARK: - 설정 창에서 쓰는 기능

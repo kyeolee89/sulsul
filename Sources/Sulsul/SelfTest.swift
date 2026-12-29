@@ -6,6 +6,7 @@ import os
 ///
 ///     Sulsul --selftest transcribe <오디오 파일> [--realtime]
 ///     Sulsul --selftest polish "<받아쓴 글>" [--no-hedge] [--app <앱 이름>]
+///     Sulsul --selftest refine "<글>"                 최근 결과의 "프롬프트로 다듬어 복사"와 같은 다듬기(복사하지 않음)
 ///     Sulsul --selftest pipeline <오디오 파일>        받아쓰기부터 다듬기까지
 ///     Sulsul --selftest replace <글 파일>             사전 치환으로 바뀌는 곳만 집계
 ///     Sulsul --selftest mic [--rounds 5] [--hold 0.1]  마이크를 켰다 꺼 보고 걸리는 시간만 잼(소리는 버림)
@@ -46,7 +47,7 @@ enum SelfTest {
         }
 
         guard let mode = positional.first, ["mic", "logins", "models"].contains(mode) || positional.count >= 2 else {
-            emit(["error": "사용법: --selftest <transcribe|polish|pipeline|replace> <입력> [옵션], --selftest mic"], options: options)
+            emit(["error": "사용법: --selftest <transcribe|polish|refine|pipeline|replace> <입력> [옵션], --selftest mic"], options: options)
             return 2
         }
         let input = positional.count >= 2 ? positional[1] : ""
@@ -58,6 +59,8 @@ enum SelfTest {
                 report.merge(try await transcribe(input, options: options, flags: flags)) { $1 }
             case "polish":
                 report.merge(await polish(input, options: options, flags: flags)) { $1 }
+            case "refine":
+                report.merge(await polish(input, mode: .prompt, options: options, flags: flags)) { $1 }
             case "replace":
                 report.merge(replace(input, options: options)) { $1 }
             case "mic":
@@ -124,7 +127,7 @@ enum SelfTest {
         ]
     }
 
-    private static func polish(_ transcript: String, options: [String: String], flags: Set<String>) async -> [String: Any] {
+    private static func polish(_ transcript: String, mode: PolishMode = .speech, options: [String: String], flags: Set<String>) async -> [String: Any] {
         await AppSettings.shared.loadAPIKey()
         let saved = await MainActor.run {
             let settings = AppSettings.shared
@@ -156,15 +159,15 @@ enum SelfTest {
             : .claudeCode(configDirectories: options["config-dir"].map { ClaudeAccounts(setting: $0).directories } ?? saved.logins, model: alias)
         let dictionary = dictionary(options)
         // --no-hedge: 주 모델만 쓴다. 그 모델을 쓸 수 있는 계정인지 볼 때 쓰며, 느리더라도 답을 끝까지 기다린다.
-        let hedged = !flags.contains("no-hedge")
+        // 프롬프트로 다듬을 때는 앱도 주 모델만 쓴다.
+        let hedged = mode == .speech && !flags.contains("no-hedge")
+        let context = PolishContext(
+            appName: options["app"], dictionary: dictionary, styleInstructions: options["style"] ?? saved.style
+        )
         let session = backend.makePolishSession(
-            systemPrompt: PromptBuilder.systemPrompt(PolishContext(
-                appName: options["app"],
-                dictionary: dictionary,
-                styleInstructions: options["style"] ?? saved.style
-            )),
+            systemPrompt: PromptBuilder.systemPrompt(context, mode: mode),
             hedged: hedged,
-            deadline: hedged ? PolishTiming.deadline : 30
+            deadline: hedged ? PolishTiming.deadline : PolishTiming.refineDeadline
         )
         // 실제 사용에서는 말하는 동안 준비가 끝난다. 그 조건에 맞춘다.
         try? await Task.sleep(for: backend.startupTime)

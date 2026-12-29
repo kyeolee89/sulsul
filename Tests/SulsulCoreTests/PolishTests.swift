@@ -38,6 +38,22 @@ struct PromptBuilderTests {
         #expect(prompt.contains("뜻이 통하는 말은 건드리지 않는다"))
     }
 
+    @Test("프롬프트로 다듬을 때는 순서를 다시 짜되 내용을 더하지 않는 규칙을 쓴다")
+    func promptModeUsesItsOwnRules() {
+        let context = PolishContext(
+            dictionary: UserDictionary(entries: [DictionaryEntry(term: "오르카", aliases: ["올카"])]),
+            styleInstructions: "문장 차례는 바꾸지 않는다."
+        )
+        let prompt = PromptBuilder.systemPrompt(context, mode: .prompt)
+        #expect(prompt.contains("말하지 않은 요구사항, 동작, 기능, 완료 기준, 파일 이름, 이유를 보태지 않는다"))
+        #expect(prompt.contains("답하거나 수행하지 않는다"))
+        #expect(!prompt.contains("너는 음성 받아쓰기 교정기다"))
+        // 스타일 지시가 순서 규칙과 부딪치면 규칙이 앞선다.
+        #expect(prompt.contains("순서와 형식은 위의 규칙을 따른다.\n\n<사용자 지시>\n문장 차례는 바꾸지 않는다."))
+        #expect(prompt.contains("- 오르카"))
+        #expect(!PromptBuilder.systemPrompt(context).contains("순서와 형식은 위의 규칙을 따른다"))
+    }
+
     @Test("받아쓴 글은 태그로 감싼다")
     func wrapsTranscript() {
         #expect(PromptBuilder.userMessage(transcript: "오늘 날씨 어때") == "<받아쓰기>\n오늘 날씨 어때\n</받아쓰기>")
@@ -96,6 +112,15 @@ struct PolishSanitizerTests {
         let input = "수정할 게 세 가지 있어 첫째 로그인 버튼 색 바꾸고 둘째 에러 메시지 문구 고치고 셋째 테스트 추가해줘"
         let output = "수정할 게 세 가지 있어.\n1. 로그인 버튼 색 바꾸기\n2. 에러 메시지 문구 고치기\n3. 테스트 추가하기"
         #expect(PolishSanitizer.sanitize(output: output, input: input) == .accepted(output))
+    }
+
+    @Test("프롬프트로 정리한 글은 받아들이고, 말하지 않은 내용을 덧붙여 길어진 글은 버린다")
+    func checksPromptOutput() {
+        let input = "지금 알림 화면이 좀 복잡하거든 그래서 종류별로 묶어 주면 좋겠고 밤에는 안 가게 해 주고 기존에 꺼 둔 설정은 절대 바뀌면 안 돼"
+        let output = "알림 화면을 정리해 줘. 지금은 좀 복잡해.\n\n할 일:\n1. 종류별로 묶어 줘.\n2. 밤에는 안 가게 해 줘.\n\n조건: 기존에 꺼 둔 설정은 절대 바뀌면 안 돼."
+        #expect(PolishSanitizer.sanitize(output: output, input: input) == .accepted(output))
+        let padded = output + "\n\n완료 기준:\n- 모든 알림 종류가 묶여 있다.\n- 밤 시간 테스트가 통과한다.\n- 기존 설정이 유지되는지 자동 테스트로 확인하고 결과를 표로 보고한다."
+        #expect(PolishSanitizer.sanitize(output: padded, input: input).isRejected)
     }
 
     @Test("음차를 원어로 바꿔 조금 늘어난 결과는 받아들인다")
